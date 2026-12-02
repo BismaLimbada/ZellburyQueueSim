@@ -1,0 +1,283 @@
+@page "/simulator"
+@inject SimulationService Sim
+@inject IJSRuntime JS
+
+<PageTitle>Simulator · Zellbury</PageTitle>
+
+<div class="page-head">
+    <h1>Simulator</h1>
+    <p>Choose a counter, a model, the number of servers and the queue discipline, check λ and μ, set the run length, then press Run.
+       The simulator generates the customers by itself: for every minute of the run it looks up the number of arrivals in a cumulative
+       Poisson table (built up to CP = 0.99999) with one 5-digit random number, then serves everyone. The number of customers is random.</p>
+</div>
+
+<section class="panel">
+    <h2>Setup</h2>
+    <div class="field-groups">
+        <div class="field-group">
+            <div class="group-label">Counter</div>
+            <label class="field"><span>Counter</span>
+                <select @bind="counter" @bind:after="LoadData">
+                    <option value="@CounterType.FemaleCounter">Female</option>
+                    <option value="@CounterType.MaleCounter">Male</option>
+                </select></label>
+            <label class="field"><span>Arrival rate λ <em>per min</em></span>
+                <input type="number" min="0.01" max="50" step="any" data-positive @bind="lambdaIn" @bind:event="oninput" @bind:culture="Inv" /></label>
+            <label class="field"><span>Service rate μ <em>per min, per server</em></span>
+                <input type="number" min="0.0001" step="any" data-positive @bind="muIn" @bind:event="oninput" @bind:culture="Inv" /></label>
+            <label class="field"><span>Run length <em>minutes</em></span>
+                <input type="number" min="1" max="600" step="1" data-positive @bind="horizonIn" @bind:event="oninput" /></label>
+        </div>
+        <div class="field-group">
+            <div class="group-label">Model</div>
+            <label class="field"><span>Model</span>
+                <select @bind="model">
+                    <option value="@ArrivalServiceModel.MM">M/M (exponential / exponential)</option>
+                    <option value="@ArrivalServiceModel.MG">M/G (exponential arrivals / empirical service)</option>
+                    <option value="@ArrivalServiceModel.GG">G/G (empirical / empirical)</option>
+                </select></label>
+            <label class="field"><span>Servers c</span>
+                <select @bind="servers">
+                    @for (int i = 1; i <= 10; i++) { <option value="@i">@i</option> }
+                </select></label>
+        </div>
+        <div class="field-group">
+            <div class="group-label">Discipline</div>
+            <label class="field"><span>Queue discipline</span>
+                <select @bind="discipline">
+                    <option value="fifo">FIFO (no priority)</option>
+                    <option value="prio">Preemptive priority (resume)</option>
+                </select></label>
+        </div>
+    </div>
+
+    <div class="rho-line">
+        ρ = λ/(c·μ) = @F(lambdaIn / (servers * Math.Max(muIn, 1e-9)), 3) &nbsp;
+        Ca² = @F(ShownCa2, 3) &nbsp; Cs² = @F(ShownCs2, 3) &nbsp; (M: exactly 1; G: from all @est.N rows of the counter's data)
+    </div>
+    @if (!InputsValid)
+    {
+        <p class="rho-line"><span class="tag tag-bad">λ must be between 0.01 and 50, μ must be positive and the run length must be a whole number from 1 to 600 minutes; negative values are not allowed.</span></p>
+    }
+    <div class="btn-row">
+        <button class="btn-run" disabled="@(!InputsValid)" @onclick="RunSim">Run</button>
+        <button class="btn-reset" @onclick="LoadData">Load λ, μ from @(counter == CounterType.FemaleCounter ? "female" : "male") data</button>
+    </div>
+
+    <p class="hint" style="margin-top:16px">
+        <strong>Random numbers:</strong> Linear Congruential Generator x<sub>i</sub> = (a·x<sub>i−1</sub> + b) mod m with fixed
+        m = 2³¹ = @LcgRandom.M, a = @LcgRandom.A, b = @LcgRandom.B; U = (x + 0.5)/m. Every run creates a new generator with an automatic starting value (not shown or exported),
+        so repeated runs with the same settings give different results. The 5-digit random number is ⌊U·100000⌋.
+        <strong>M</strong> variates: X = −ln(U)/rate. <strong>G</strong> variates: empirical inverse transform with linear interpolation,
+        X = x<sub>i−1</sub> + a<sub>i</sub>(R − (i−1)/n), a<sub>i</sub> = (x<sub>i</sub> − x<sub>i−1</sub>)/(1/n), on the sorted data of the counter.
+    </p>
+    <p class="hint">
+        <strong>Arrivals (class method, M/M and M/G):</strong> build the cumulative Poisson table P(x) = e<sup>−m</sup>m<sup>x</sup>/x!, CP = ΣP, with mean m = λ
+        (arrivals per minute), for x = 0, 1, 2, … until CP reaches 0.99999. The “cumulative lookup” column is 0.00000 in the first row and the previous CP + 0.00001
+        in every later row, so row x owns the 5-digit random numbers from its lookup value to its CP. For each minute of the run one 5-digit random number is drawn and
+        x is read from the table; each of the x customers arrives at a uniformly random point inside that minute (so the arrivals form a true Poisson process). The first arrival is random too, and the number of customers is random and not typed in.
+        If nobody arrives within the run length, minutes are drawn until somebody does.
+        With <strong>G/G</strong> the table is shown for reference only: the gaps are drawn from the counter's data, rescaled to 1/λ, and added up until the run length is reached; the first gap is the time of the first arrival.
+        Service times are exponential at μ with <strong>M</strong> and drawn from the counter's data, rescaled to μ, with <strong>G</strong>. <strong>Priority:</strong> the field data has no priorities, so each customer gets
+        class 1, 2 or 3 from the same LCG with probabilities 0.3 / 0.4 / 0.3 (assumption). Lower number = higher priority; a running
+        customer is interrupted only by a strictly higher priority arrival and resumes later (preemptive-resume).
+    </p>
+</section>
+
+@if (run is not null)
+{
+    var res = run.Result;
+    <section class="panel">
+        <h2>Run summary — @run.ModelName, @(run.Preemptive ? "preemptive priority" : "FIFO"), @(counter == CounterType.FemaleCounter ? "Female" : "Male") counter, λ = @F(run.Lambda, 4), μ = @F(run.Mu, 4)</h2>
+        <div class="ticker">
+            <div class="ticker-item"><div class="ticker-value">@res.Customers.Count</div><div class="ticker-label">customers generated and served</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.FinalCp, 5)</div><div class="ticker-label">last CP of the Poisson table</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.ServerUtilization, 3)</div><div class="ticker-label">total server utilization (busy / total)</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.SimulationEndTime, 1)<small>min</small></div><div class="ticker-label">simulation end time</div></div>
+        </div>
+        <p class="hint">Stopped because: @res.StoppedBy. Poisson mean m = λ = @F(res.PoissonMean, 4) per min (run length @res.HorizonMinutes min).</p>
+        <div class="split">
+            <div class="table-scroll table-scroll-auto"><table class="table">
+                <thead><tr><th>x (arrivals per min)</th><th>P(x)</th><th>CP</th><th>Cumulative lookup</th></tr></thead>
+                <tbody>
+                @foreach (var t in res.CpTrace)
+                {
+                    <tr><td>@t.X</td><td>@F(t.Pmf, 5)</td><td>@F(t.Cp, 5)</td><td>@F(t.Lookup, 5)</td></tr>
+                }
+                </tbody></table></div>
+            <div class="chart-box" style="height:240px"><canvas id="utilTraceChart"></canvas></div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Gantt chart</h2>
+        <p class="hint">Top: arrival markers and the grey bars show how long each customer waited in the queue. Below: one lane per server; a coloured block is service (@(run.Preemptive ? "red = priority 1, amber = priority 2, green = priority 3; a preempted customer appears as two or more blocks" : "FIFO: one colour for all customers")) with the customer number inside and the start and end time under it. Scroll sideways for long runs.</p>
+        <div id="ganttHost" style="overflow:auto; max-height:720px; border:1px solid var(--line); border-radius:6px;"></div>
+    </section>
+
+    <section class="panel">
+        <h2>Customer table</h2>
+        <div class="table-scroll">
+            <table class="table">
+                <thead><tr><th>Customer</th><th>Arrival</th><th>Inter-arrival</th><th>Service</th><th>Priority</th><th>First start</th><th>End</th><th>Turnaround</th><th>Wait</th><th>Response</th></tr></thead>
+                <tbody>
+                @foreach (var c in res.Customers)
+                {
+                    <tr>
+                        <td>P@(c.Id)</td><td>@F(c.ArrivalTime, 2)</td><td>@F(c.InterArrivalTime, 2)</td><td>@F(c.ServiceTime, 2)</td>
+                        <td>@c.Priority</td><td>@F(c.ServiceStartTime, 2)</td><td>@F(c.ServiceEndTime, 2)</td>
+                        <td>@F(c.TurnaroundTime, 2)</td><td>@F(c.WaitingTime, 2)</td><td>@F(c.ResponseTime, 2)</td>
+                    </tr>
+                }
+                    <tr><td><strong>Average</strong></td><td></td><td>@F(res.AverageInterArrival, 3)</td><td>@F(res.AverageServiceTime, 3)</td><td></td><td></td><td></td>
+                        <td>@F(res.AverageTimeInSystem, 3)</td><td>@F(res.AverageWaitingTime, 3)</td><td>@F(res.AverageResponseTime, 3)</td></tr>
+                    <tr><td><strong>Sum</strong></td><td></td><td>@F(res.Customers.Sum(c => c.InterArrivalTime), 2)</td><td>@F(res.Customers.Sum(c => c.ServiceTime), 2)</td><td></td><td></td><td></td>
+                        <td>@F(res.Customers.Sum(c => c.TurnaroundTime), 2)</td><td>@F(res.Customers.Sum(c => c.WaitingTime), 2)</td><td>@F(res.Customers.Sum(c => c.ResponseTime), 2)</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="hint">Turnaround = End − Arrival; Wait = Turnaround − Service; Response = First start − Arrival.</p>
+    </section>
+
+    <div class="split">
+        <section class="panel">
+            <h2>Priority-wise averages</h2>
+            <div class="table-scroll table-scroll-auto">
+                <table class="table">
+                    <thead><tr><th>Priority</th><th>n</th><th>Turnaround</th><th>Wait</th><th>Response</th><th>Service</th><th>Inter-arrival</th></tr></thead>
+                    <tbody>
+                    @foreach (var p in res.PriorityStats)
+                    {
+                        <tr><td>@p.Priority</td><td>@p.Count</td><td>@F(p.AvgTurnaround, 3)</td><td>@F(p.AvgWait, 3)</td><td>@F(p.AvgResponse, 3)</td><td>@F(p.AvgService, 3)</td><td>@F(p.AvgInterArrival, 3)</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            @if (!run.Preemptive) { <p class="hint">FIFO ignores priority; the classes are shown only so both disciplines can be compared.</p> }
+        </section>
+        <section class="panel">
+            <h2>Server utilization</h2>
+            <div class="table-scroll table-scroll-auto">
+                <table class="table">
+                    <thead><tr><th>Server</th><th>Busy time</th><th>Utilization</th></tr></thead>
+                    <tbody>
+                    @for (int s = 0; s < res.Servers; s++)
+                    {
+                        <tr><td>S@(s + 1)</td><td>@F(res.BusyTimePerServer[s], 2)</td><td>@F(res.UtilizationPerServer[s], 3)</td></tr>
+                    }
+                        <tr><td><strong>Total</strong></td><td>@F(res.BusyTimePerServer.Sum(), 2)</td><td><strong>@F(res.ServerUtilization, 3)</strong></td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="hint">Utilization = busy time / total simulated time (@F(res.SimulationEndTime, 2) min). Total = Σ busy / (c × total time).</p>
+        </section>
+    </div>
+
+    <section class="panel">
+        <h2>Real observed vs Theoretical vs Simulated</h2>
+        <div class="table-scroll table-scroll-auto">
+            <table class="table">
+                <thead><tr><th>Measure</th><th>Real observed (one cashier)</th><th>Theoretical @run.ModelName</th><th>Simulated</th></tr></thead>
+                <tbody>
+                    <tr><td>Wq (average wait, min)</td><td>@F(run.Observed.Wq, 3)</td><td>@T(th.Wq)</td><td>@F(res.AverageWaitingTime, 3)</td></tr>
+                    <tr><td>W (average time in system, min)</td><td>@F(run.Observed.W, 3)</td><td>@T(th.W)</td><td>@F(res.AverageTimeInSystem, 3)</td></tr>
+                    <tr><td>Lq (average number waiting)</td><td>@F(run.Observed.Lq, 3)</td><td>@T(th.Lq)</td><td>@F(res.AverageQueueLength, 3)</td></tr>
+                    <tr><td>L (average number in system)</td><td>@F(run.Observed.Lq + run.Observed.Utilization, 3)</td><td>@T(th.L)</td><td>@F(res.AverageNumberInSystem, 3)</td></tr>
+                    <tr><td>Utilization (observed) / ρ (theory) / measured (sim)</td><td>@F(run.Observed.Utilization, 3)</td><td>@F(th.Rho, 3)@(th.IsStable ? "" : " (unstable)")</td><td>@F(res.ServerUtilization, 3)</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="hint">Theory describes a long-run steady state; a recorded hour (or a run that stops when utilization reaches 1) is short and starts empty,
+           so the numbers need not agree. The observed column is the real counter, which had one cashier; the theoretical and simulated columns use the c and discipline chosen above.
+           With preemption the average wait over all customers is similar to FIFO; priority only redistributes it between classes (see the priority-wise table).</p>
+    </section>
+
+    <section class="panel">
+        <h2>Charts</h2>
+        <div class="split">
+            <div><h3>Wait time per customer</h3><div class="chart-box" style="height:260px"><canvas id="waitChart"></canvas></div></div>
+            <div><h3>Turnaround time per customer</h3><div class="chart-box" style="height:260px"><canvas id="taChart"></canvas></div></div>
+        </div>
+        <div class="split" style="margin-top:24px">
+            <div><h3>Arrival time and inter-arrival time</h3><div class="chart-box" style="height:260px"><canvas id="arrChart"></canvas></div></div>
+            <div><h3>Queue length over time</h3><div class="chart-box" style="height:260px"><canvas id="queueChart"></canvas></div></div>
+        </div>
+    </section>
+}
+
+@if (Sim.History.Count > 0)
+{
+    <p class="hint">@Sim.History.Count run(s) recorded in this session. See the <a href="/history">History</a> page to compare, filter by counter and download them.</p>
+}
+
+@code {
+    private CounterType counter = CounterType.FemaleCounter;
+    private ArrivalServiceModel model = ArrivalServiceModel.MM;
+    private int servers = 1;
+    private string discipline = "fifo";
+    private bool preemptive => discipline == "prio";
+    private double lambdaIn, muIn;
+    private int horizonIn = 60;
+    private bool InputsValid => lambdaIn >= 0.01 && lambdaIn <= 50 && muIn > 0 && horizonIn >= 1 && horizonIn <= 600;
+
+    private RunOutput? run;
+    private bool chartsPending;
+    private TheoreticalResult th => run!.Theory;
+    private CounterEstimate est => Sim_Data.GetEstimate(counter, null);
+    // Variability the selected model uses: M (exponential) has Ca² = 1 / Cs² = 1 exactly, G takes it from the recorded data.
+    private double ShownCa2 => model == ArrivalServiceModel.GG ? est.Ca2 : 1.0;
+    private double ShownCs2 => model == ArrivalServiceModel.MM ? 1.0 : est.Cs2;
+
+    [Inject] private ZellburyDataService Sim_Data { get; set; } = default!;
+
+    private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+    private static string F(double v, int d) => double.IsFinite(v) ? v.ToString("F" + d, Inv) : "—";
+    private string T(double v) => run!.Theory.IsStable ? F(v, 3) : "unstable";
+
+    protected override void OnInitialized() => LoadData();
+
+    private void LoadData()
+    {
+        lambdaIn = Math.Round(est.Lambda, 6); muIn = Math.Round(est.Mu, 6);
+    }
+
+    private void RunSim()
+    {
+        if (!InputsValid) return;
+        run = Sim.Run(counter, model, servers, preemptive, lambdaIn, muIn, horizonIn);
+        chartsPending = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!chartsPending || run is null) return;
+        chartsPending = false;
+        var r = run.Result;
+        var ids = r.Customers.Select(c => "P" + c.Id).ToArray();
+
+        await JS.InvokeVoidAsync("zellburyCharts.renderLineChart", "utilTraceChart",
+            r.CpTrace.Select(t => t.X.ToString()).ToArray(),
+            new object[] {
+                new { label = "cumulative probability CP", data = r.CpTrace.Select(t => Math.Round(t.Cp, 5)).ToArray(), color = "#2f5fd6" },
+                new { label = "target " + SimulationService.CpTarget.ToString("0.#####", Inv), data = r.CpTrace.Select(_ => SimulationService.CpTarget).ToArray(), color = "#c23a3a", dashed = true } },
+            "Cumulative probability", "x (arrivals per minute)", false);
+
+        var segs = r.Customers.SelectMany(c => c.Segments.Select(s => new double[] { s.Server, s.Start, s.End, c.Id, c.Priority })).ToArray();
+        var waits = r.Customers.Select(c => new double[] { c.Segments.Count > 0 ? c.Segments[0].Server : 1, c.ArrivalTime, c.ServiceStartTime, c.Id }).ToArray();
+        await JS.InvokeVoidAsync("zellburyCharts.renderServerGantt", "ganttHost", r.Servers,
+            Math.Ceiling(r.SimulationEndTime), segs, waits, r.Preemptive);
+
+        await JS.InvokeVoidAsync("zellburyCharts.renderBarChart", "waitChart", ids,
+            r.Customers.Select(c => Math.Round(c.WaitingTime, 3)).ToArray(), "Wait (min)", "Minutes", "Customer", "#d9822b");
+        await JS.InvokeVoidAsync("zellburyCharts.renderBarChart", "taChart", ids,
+            r.Customers.Select(c => Math.Round(c.TurnaroundTime, 3)).ToArray(), "Turnaround (min)", "Minutes", "Customer", "#2f5fd6");
+        await JS.InvokeVoidAsync("zellburyCharts.renderDualAxis", "arrChart", ids,
+            r.Customers.Select(c => Math.Round(c.ArrivalTime, 3)).ToArray(),
+            r.Customers.Select(c => Math.Round(c.InterArrivalTime, 3)).ToArray(),
+            "Arrival time (min)", "Inter-arrival time (min)", "Customer");
+        await JS.InvokeVoidAsync("zellburyCharts.renderLineChart", "queueChart",
+            r.QueueLengthTrace.Select(q => q.Time.ToString("F1", Inv)).ToArray(),
+            new object[] { new { label = "Customers waiting", data = r.QueueLengthTrace.Select(q => q.QueueLength).ToArray(), color = "#2f5fd6" } },
+            "Queue length", "Simulation time (min)", true);
+    }
+}

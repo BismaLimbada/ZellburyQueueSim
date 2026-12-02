@@ -1,0 +1,111 @@
+@page "/history"
+@inject SimulationService Sim
+@inject IJSRuntime JS
+
+<PageTitle>Run History · Zellbury</PageTitle>
+
+<div class="page-head">
+    <h1>Run History</h1>
+    <p>Every press of Run is recorded while this browser session stays open (a page reload clears it, so download the CSV first).
+       Pick a configuration to compare its runs side by side; runs with the same settings differ because every run is random.</p>
+</div>
+
+<section class="panel">
+    <div class="field-groups">
+        <div class="field-group">
+            <label class="field"><span>Counter</span>
+                <select @bind="filter">
+                    <option value="All">Both counters (@Sim.History.Count runs)</option>
+                    <option value="Female">Female (@Sim.History.Count(h => h.Counter == "Female") runs)</option>
+                    <option value="Male">Male (@Sim.History.Count(h => h.Counter == "Male") runs)</option>
+                </select></label>
+        </div>
+    </div>
+    <div class="btn-row">
+        <button class="btn-run" disabled="@(rows.Count == 0)" @onclick="Download">Download CSV</button>
+        <button class="btn-reset" disabled="@(Sim.History.Count == 0)" @onclick="Clear">Clear history</button>
+    </div>
+</section>
+
+@if (rows.Count == 0)
+{
+    <section class="panel"><p class="hint">No runs recorded yet. Press Run on the <a href="/simulator">Simulator</a> page.</p></section>
+}
+else
+{
+    <section class="panel">
+        <h2>Configurations</h2>
+        <p class="hint">Runs with the same counter, model, discipline, λ, μ and run length. Click a row to compare its runs.</p>
+        <div class="table-scroll table-scroll-auto">
+            <table class="table">
+                <thead><tr><th>Counter</th><th>Model</th><th>Discipline</th><th>λ</th><th>μ</th><th>Length</th><th>Runs</th><th>Mean wait</th><th>Mean turnaround</th></tr></thead>
+                <tbody>
+                @foreach (var g in configs)
+                {
+                    <tr class="@(g.Key == selected ? "row-flag" : "")" style="cursor:pointer" @onclick="() => selectedKey = g.Key">
+                        <td>@g.First().Counter</td><td>@g.First().Model</td><td>@g.First().Discipline</td><td>@F(g.First().Lambda, 4)</td><td>@F(g.First().Mu, 4)</td><td>@g.First().RunLength min</td>
+                        <td>@g.Count()</td><td>@F(g.Average(h => h.AvgWait), 3)</td><td>@F(g.Average(h => h.AvgTurnaround), 3)</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Side-by-side comparison</h2>
+        <p class="hint">@(compare[0].Counter), @compare[0].Model, @compare[0].Discipline, λ = @F(compare[0].Lambda, 4), μ = @F(compare[0].Mu, 4), run length @compare[0].RunLength min. One column per run.</p>
+        <div class="table-scroll">
+            <table class="table">
+                <thead>
+                    <tr><th>Metric</th>
+                    @foreach (var h in compare) { <th>Run @h.No</th> }
+                    <th>Mean</th><th>Min</th><th>Max</th></tr>
+                </thead>
+                <tbody>
+                @foreach (var m in metrics)
+                {
+                    <tr><td><strong>@m.Name</strong></td>
+                    @foreach (var h in compare) { <td>@F(m.Get(h), m.Digits)</td> }
+                    <td><strong>@F(compare.Average(m.Get), m.Digits)</strong></td><td>@F(compare.Min(m.Get), m.Digits)</td><td>@F(compare.Max(m.Get), m.Digits)</td></tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private string filter = "All";
+    private string? selectedKey;
+
+    private record Metric(string Name, Func<RunRecord, double> Get, int Digits);
+    private static readonly Metric[] metrics =
+    {
+        new("Customers", h => h.Customers, 0),
+        new("Avg wait (min)", h => h.AvgWait, 3),
+        new("Avg turnaround (min)", h => h.AvgTurnaround, 3),
+        new("Avg response (min)", h => h.AvgResponse, 3),
+        new("Avg queue length Lq", h => h.AvgQueueLength, 3),
+        new("Utilization", h => h.Utilization, 3),
+        new("End time (min)", h => h.EndTime, 1),
+    };
+
+    private static string KeyOf(RunRecord h) => $"{h.Counter}|{h.Model}|{h.Discipline}|{h.Lambda:R}|{h.Mu:R}|{h.RunLength}";
+
+    private List<RunRecord> rows => Sim.History.Where(h => filter == "All" || h.Counter == filter).ToList();
+    // configurations, the one with the most recent run first
+    private List<IGrouping<string, RunRecord>> configs => rows.GroupBy(KeyOf).OrderByDescending(g => g.Max(h => h.No)).ToList();
+    private string? selected => configs.Any(g => g.Key == selectedKey) ? selectedKey : configs.FirstOrDefault()?.Key;
+    private List<RunRecord> compare => configs.First(g => g.Key == selected).OrderBy(h => h.No).ToList();
+
+    private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+    private static string F(double v, int d) => v.ToString("F" + d, Inv);
+
+    private async Task Download() =>
+        await JS.InvokeVoidAsync("zellburyCharts.downloadText",
+            filter == "All" ? "zellbury_run_history.csv" : $"zellbury_run_history_{filter.ToLower()}.csv",
+            Sim.HistoryCsv(filter == "All" ? null : filter));
+
+    private void Clear() => Sim.ClearHistory();
+}

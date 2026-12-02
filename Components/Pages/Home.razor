@@ -1,0 +1,121 @@
+@page "/"
+@inject ZellburyDataService Data
+@inject IJSRuntime JS
+
+<PageTitle>Home · Zellbury Queue Simulation</PageTitle>
+
+<div class="home-hero">
+    <h1>Zellbury Checkout Queue — Modeling &amp; Simulation</h1>
+    <p>
+        Queueing theory and discrete-event simulation of the checkout counters at the Zellbury outlet,
+        Lucky One Mall, Gulberg Town, Karachi (CS-577, Group 11). The data set holds 150 observed customers:
+        80 at the female counter and 70 at the male counter.
+    </p>
+</div>
+
+<div class="link-grid">
+    <a class="link-card" href="/queueing">
+        <h3>Queueing Models</h3>
+        <p>A calculator for M/M, M/G and G/G queues with one or several servers. Type λ, μ and the variances,
+        or load the female or male data; no simulation involved.</p>
+    </a>
+    <a class="link-card" href="/simulator">
+        <h3>Simulator</h3>
+        <p>Pick a counter, model, number of servers and FIFO or preemptive priority. Parameters come from the data;
+        customers are generated until utilization reaches 1. Gantt chart and graphs included.</p>
+    </a>
+</div>
+
+<section class="panel">
+    <h2>Recorded data</h2>
+    <div class="field-groups">
+        <div class="field-group">
+            <label class="field"><span>Counter</span>
+                <select @bind="counter" @bind:after="Refresh">
+                    <option value="@CounterType.FemaleCounter">Female (80 rows)</option>
+                    <option value="@CounterType.MaleCounter">Male (70 rows)</option>
+                </select></label>
+        </div>
+    </div>
+
+    <div class="ticker">
+        <div class="ticker-item"><div class="ticker-value">@est.N</div><div class="ticker-label">customers</div></div>
+        <div class="ticker-item"><div class="ticker-value">@F(est.Lambda, 4)</div><div class="ticker-label">λ per min (1 / mean gap)</div></div>
+        <div class="ticker-item"><div class="ticker-value">@F(est.Mu, 4)</div><div class="ticker-label">μ per min (1 / mean service)</div></div>
+        <div class="ticker-item"><div class="ticker-value">@F(est.Rho1, 3)</div><div class="ticker-label">ρ = λ/μ (one cashier)</div></div>
+        <div class="ticker-item"><div class="ticker-value">@F(est.Ca2, 3)</div><div class="ticker-label">Ca²</div></div>
+        <div class="ticker-item"><div class="ticker-value">@F(est.Cs2, 3)</div><div class="ticker-label">Cs²</div></div>
+    </div>
+
+    <div class="table-scroll">
+        <table class="table">
+            <thead><tr><th>#</th><th>Arrival</th><th>Service Start</th><th>Exit</th><th>Wait (min)</th><th>Service (min)</th></tr></thead>
+            <tbody>
+            @foreach (var c in rows)
+            {
+                <tr class="@(flagged.Contains(c.Id) ? "row-flag" : "")">
+                    <td>@c.Id</td><td>@ZellburyDataService.ToClock(c.ArrivalTime)</td><td>@ZellburyDataService.ToClock(c.ServiceStartTime)</td>
+                    <td>@ZellburyDataService.ToClock(c.ServiceEndTime)</td><td>@F(c.WaitingTime, 0)</td><td>@F(c.ServiceTime, 0)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    <p class="hint">Inter-arrival gaps are taken inside a sample window only (11:00-12:00, 13:00-14:00, 15:30-17:20); the first arrival of each window has no gap.
+       Highlighted rows are flagged by the data checks below.</p>
+</section>
+
+<section class="panel">
+    <h2>Data checks</h2>
+    <ul class="issue-list">
+        @foreach (var i in issues)
+        {
+            <li class="issue issue-@i.Severity.ToString().ToLower()"><span class="tag @(i.Severity == IssueSeverity.Info ? "tag-info" : i.Severity == IssueSeverity.Warning ? "tag-warn" : "tag-bad")">@i.Severity</span>@(i.Row is null ? "" : $"Row {i.Row}: ")@i.Message</li>
+        }
+    </ul>
+    <p class="hint">Nothing is dropped or corrected; the data is used exactly as recorded.</p>
+</section>
+
+<section class="panel">
+    <h2>Female vs Male counter — observed</h2>
+    <p class="hint">Straight from the timestamps for each counter: utilization = total service time / observed time, wait = Service Start − Arrival.</p>
+    <div class="split" style="margin-top:14px;">
+        <div class="chart-box" style="height:240px"><canvas id="homeUtilChart"></canvas></div>
+        <div class="chart-box" style="height:240px"><canvas id="homeWaitChart"></canvas></div>
+    </div>
+</section>
+
+@code {
+    private CounterType counter = CounterType.FemaleCounter;
+    private int? hour => null;   // the whole data set is always used
+    private CounterEstimate est = default!;
+    private List<Customer> rows = new();
+    private List<DataIssue> issues = new();
+    private HashSet<int> flagged = new();
+    private bool chartsPending = true;
+    private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+    private static string F(double v, int d) => v.ToString("F" + d, Inv);
+
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        est = Data.GetEstimate(counter, hour);
+        rows = Data.GetRecordedCustomers(counter, hour);
+        issues = Data.GetIssues(counter, hour);
+        flagged = issues.Where(i => i.Row is not null && i.Severity != IssueSeverity.Info).Select(i => i.Row!.Value).ToHashSet();
+        chartsPending = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!chartsPending) return;
+        chartsPending = false;
+        var f = Data.GetObserved(CounterType.FemaleCounter);
+        var m = Data.GetObserved(CounterType.MaleCounter);
+        await JS.InvokeVoidAsync("zellburyCharts.renderBarComparison", "homeUtilChart", new[] { "Utilization %" },
+            new[] { Math.Round(f.Utilization * 100, 1) }, new[] { Math.Round(m.Utilization * 100, 1) }, "Female Counter", "Male Counter", "Utilization (%)");
+        await JS.InvokeVoidAsync("zellburyCharts.renderBarComparison", "homeWaitChart", new[] { "Avg Wait (min)" },
+            new[] { Math.Round(f.Wq, 2) }, new[] { Math.Round(m.Wq, 2) }, "Female Counter", "Male Counter", "Minutes");
+    }
+}

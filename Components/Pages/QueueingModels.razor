@@ -1,0 +1,173 @@
+@page "/queueing"
+@inject ZellburyDataService Data
+
+<PageTitle>Queueing Models · Zellbury</PageTitle>
+
+<div class="page-head">
+    <h1>Queueing Models — Calculator</h1>
+    <p>Pure theory, no data and no simulation. Pick the arrival type, service type and number of servers,
+       type the inputs, and the results update as you type. Formulas are the ones from the course notes.</p>
+</div>
+
+<section class="panel">
+    <h2>Model</h2>
+    <div class="field-groups">
+        <div class="field-group">
+            <div class="group-label">Arrival process</div>
+            <label class="field"><span>Arrival type</span>
+                <select @bind="arrival">
+                    <option value="M">M (Poisson / exponential gaps)</option>
+                    <option value="G">G (general)</option>
+                </select></label>
+        </div>
+        <div class="field-group">
+            <div class="group-label">Service process</div>
+            <label class="field"><span>Service type</span>
+                <select @bind="service">
+                    <option value="M">M (exponential)</option>
+                    <option value="G">G (general)</option>
+                </select></label>
+        </div>
+        <div class="field-group">
+            <div class="group-label">Servers</div>
+            <label class="field"><span>Servers c</span>
+                <select @bind="servers">
+                    @for (int i = 1; i <= 10; i++) { <option value="@i">@i</option> }
+                </select></label>
+        </div>
+    </div>
+    <p class="rho-line"><strong>@ModelName</strong> <span class="tag tag-info">@(servers == 1 ? "single server" : "multi-server")</span></p>
+
+    <div class="field-groups">
+        <div class="field-group field-row">
+            <div class="group-label">Inputs (time unit: minutes)</div>
+            <label class="field"><span>Arrival rate λ <em>per min</em></span>
+                <input type="number" min="0.000001" step="any" data-positive @bind="lambda" @bind:event="oninput" @bind:culture="Inv" /></label>
+            <label class="field"><span>Service rate μ <em>per min, per server</em></span>
+                <input type="number" min="0.000001" step="any" data-positive @bind="mu" @bind:event="oninput" @bind:culture="Inv" /></label>
+            @if (arrival == "G")
+            {
+                <label class="field"><span>Variance of inter-arrival time <em>min²</em></span>
+                    <input type="number" min="0" step="any" data-positive @bind="varArrival" @bind:event="oninput" @bind:culture="Inv" /></label>
+            }
+            @if (service == "G")
+            {
+                <label class="field"><span>Variance of service time <em>min²</em></span>
+                    <input type="number" min="0" step="any" data-positive @bind="varService" @bind:event="oninput" @bind:culture="Inv" /></label>
+            }
+        </div>
+    </div>
+    <div class="btn-row">
+        <button class="btn-reset" @onclick="() => Load(CounterType.FemaleCounter)">Load female data</button>
+        <button class="btn-reset" @onclick="() => Load(CounterType.MaleCounter)">Load male data</button>
+    </div>
+    <p class="hint">Load buttons fill λ, μ and the variances from all rows of that counter's data.</p>
+</section>
+
+<section class="panel">
+    <h2>Results</h2>
+    @if (!InputsValid)
+    {
+        <p class="rho-line"><span class="tag tag-bad">λ and μ must be positive numbers@(arrival == "G" || service == "G" ? ", and variances cannot be negative" : "").</span></p>
+    }
+    else if (r is null)
+    {
+        <p class="hint">Enter a positive λ and μ.</p>
+    }
+    else
+    {
+        <p class="rho-line">ρ = λ / (c·μ) = @Fmt(r.Rho, 4)
+            @if (r.IsStable) { <span class="tag tag-good">stable</span> }
+            else { <span class="tag tag-bad">unstable (ρ ≥ 1): no steady state</span> }
+        </p>
+        @if (r.IsStable)
+        {
+            <div class="ticker ticker-3">
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.P0 ?? 0, 4)</div><div class="ticker-label">P0 (system empty)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.PWait ?? 0, 4)</div><div class="ticker-label">P(wait)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.IdleFraction ?? 0, 4)</div><div class="ticker-label">Idle fraction (1 − ρ)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.Lq, 4)</div><div class="ticker-label">Lq (number waiting)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.Wq, 4)<small>min</small></div><div class="ticker-label">Wq (wait in queue)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.W, 4)<small>min</small></div><div class="ticker-label">W (time in system)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.L, 4)</div><div class="ticker-label">L (number in system)</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.Ca2, 4)</div><div class="ticker-label">Ca²</div></div>
+                <div class="ticker-item"><div class="ticker-value">@Fmt(r.Cs2, 4)</div><div class="ticker-label">Cs²</div></div>
+            </div>
+        }
+    }
+</section>
+
+<section class="panel">
+    <h2>Formulas used</h2>
+    <p class="hint">Time is in minutes. The model matching your selection (<strong>@ModelName</strong>) is highlighted. A steady state exists only when ρ &lt; 1.</p>
+
+    <h3>Rates, utilization and variability</h3>
+    <div class="table-scroll table-scroll-auto">
+        <table class="table">
+            <thead><tr><th>Quantity</th><th>Formula</th></tr></thead>
+            <tbody>
+                <tr><td>Arrival rate λ</td><td>λ = 1 / (mean inter-arrival time), customers per minute</td></tr>
+                <tr><td>Service rate μ</td><td>μ = 1 / (mean service time), customers per minute per server</td></tr>
+                <tr><td>Utilization ρ</td><td>ρ = λ / (c·μ) &nbsp;(c = number of servers); offered load a = λ/μ; idle fraction = 1 − ρ</td></tr>
+                <tr><td>Arrival variability Ca²</td><td>Ca² = Var(inter-arrival) / (mean inter-arrival)² = Var(inter-arrival)·λ² &nbsp;(Ca² = 1 for M arrivals)</td></tr>
+                <tr><td>Service variability Cs²</td><td>Cs² = σs² / (mean service)² = σs²·μ² &nbsp;(Cs² = 1 for M service)</td></tr>
+                <tr><td>Waiting time</td><td>Wq = Lq / λ &nbsp;(average time waiting in the queue)</td></tr>
+                <tr><td>Response time</td><td>time from arrival until service first starts = Wq (FIFO, no preemption); simulator: First start − Arrival</td></tr>
+                <tr><td>Turnaround / time in system</td><td>W = Wq + 1/μ &nbsp;(simulator: End − Arrival)</td></tr>
+                <tr><td>Queue length</td><td>Little's law: Lq = λ·Wq &nbsp;(average number waiting);&nbsp; L = λ·W = Lq + λ/μ &nbsp;(average number in the system)</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <h3>Model formulas</h3>
+    <div class="table-scroll table-scroll-auto">
+        <table class="table">
+            <thead><tr><th>Model</th><th>Formula</th></tr></thead>
+            <tbody>
+                <tr class="@Hi("M","M",1)"><td>M/M/1</td><td>P0 = 1 − ρ,&nbsp; P(wait) = ρ<br />Lq = ρ² / (1 − ρ),&nbsp; L = ρ / (1 − ρ)<br />Wq = Lq / λ = ρ / (μ(1 − ρ)),&nbsp; W = Wq + 1/μ = 1 / (μ − λ)</td></tr>
+                <tr class="@Hi("M","G",1)"><td>M/G/1<br /><small>Pollaczek-Khinchine</small></td><td>P0 = 1 − ρ,&nbsp; P(wait) = ρ<br />Lq = (λ²σs² + ρ²) / (2(1 − ρ)),&nbsp; L = Lq + ρ<br />Wq = Lq / λ,&nbsp; W = Wq + 1/μ</td></tr>
+                <tr class="@Hi("G",null,1)"><td>G/G/1</td><td>P0 = 1 − ρ,&nbsp; P(wait) = ρ<br />Lq = ρ²(1 + Cs²)(Ca² + ρ²Cs²) / [2(1 − ρ)(1 + ρ²Cs²)],&nbsp; L = Lq + ρ<br />Wq = Lq / λ,&nbsp; W = Wq + 1/μ &nbsp;(Cs² = 1 when service is M)</td></tr>
+                <tr class="@Hi("M","M",2)"><td>M/M/c<br /><small>Erlang-C, c &gt; 1</small></td><td>a = λ/μ,&nbsp; ρ = a/c<br />P0 = 1 / [ Σ<sub>n=0..c−1</sub> aⁿ/n! + aᶜ / (c!(1 − ρ)) ]<br />P(wait) = P0·aᶜ / (c!(1 − ρ))<br />Lq = P0·aᶜ·ρ / (c!(1 − ρ)²),&nbsp; Wq = Lq / λ<br />W = Wq + 1/μ,&nbsp; L = λW</td></tr>
+                <tr class="@Hi("M","G",2)"><td>M/G/c</td><td>Cs² = σs²·μ²,&nbsp; Ca² = 1<br />Wq = Wq(M/M/c) × (1 + Cs²) / 2<br />Lq = λ·Wq,&nbsp; W = Wq + 1/μ,&nbsp; L = λW</td></tr>
+                <tr class="@Hi("G",null,2)"><td>G/G/c<br /><small>Whitt approximation</small></td><td>Ca² = Var(inter-arrival)·λ²,&nbsp; Cs² = σs²·μ²<br />Wq = Wq(M/M/c) × (Ca² + Cs²) / 2<br />Lq = λ·Wq,&nbsp; W = Wq + 1/μ,&nbsp; L = λW</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+    private string arrival = "M", service = "M";
+    private int servers = 1;
+    private double lambda = 0.2, mu = 0.25, varArrival = 25, varService = 16;
+
+    private string ModelName => $"{arrival}/{service}/{servers}";
+
+    private double Ca2 => lambda * lambda * varArrival;
+    private double Cs2 => mu * mu * varService;
+
+    private bool InputsValid => lambda > 0 && mu > 0 && (arrival != "G" || varArrival >= 0) && (service != "G" || varService >= 0);
+
+    private TheoreticalResult? r =>
+        InputsValid
+            ? QueueCalculator.Compute(arrival == "G", service == "G", servers, lambda, mu, Ca2, Cs2)
+            : null;
+
+    private static string Fmt(double v, int d) => double.IsFinite(v) ? v.ToString("F" + d, Inv) : "—";
+
+    /// <summary>CSS class that highlights the table row of the model currently selected.</summary>
+    private string Hi(string arr, string? svc, int cGroup)
+    {
+        bool sameC = cGroup == 1 ? servers == 1 : servers > 1;
+        bool sameArr = arr == arrival || (arr == "G" && arrival == "G");
+        bool sameSvc = svc is null || svc == service;
+        return sameC && sameArr && sameSvc ? "row-flag" : "";
+    }
+
+    private void Load(CounterType c)
+    {
+        var e = Data.GetEstimate(c);
+        lambda = Math.Round(e.Lambda, 6); mu = Math.Round(e.Mu, 6);
+        varArrival = Math.Round(e.VarGap, 6); varService = Math.Round(e.VarService, 6);
+    }
+}
