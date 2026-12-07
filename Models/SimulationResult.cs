@@ -2,6 +2,9 @@ namespace ZellburyQueueSim.Models;
 
 public readonly record struct QueueLengthSample(double Time, int QueueLength);
 
+/// <summary>One row of the event trace table (as in the lecture notes): clock, event, state change, queue length, servers busy.</summary>
+public record EventLogRow(int No, double Clock, string Event, string StateChange, int QueueLength, int BusyServers);
+
 public record PriorityStat(int Priority, int Count, double AvgTurnaround, double AvgWait, double AvgResponse, double AvgService, double AvgInterArrival);
 
 /// <summary>One row of the cumulative Poisson table: x arrivals per minute, P(x), CP (5 decimals) and the "cumulative lookup" column.
@@ -13,6 +16,8 @@ public class SimulationResult
 {
     public List<Customer> Customers { get; set; } = new();
     public List<QueueLengthSample> QueueLengthTrace { get; set; } = new();
+    /// <summary>Every event the engine processed, in time order (arrivals and departures).</summary>
+    public List<EventLogRow> EventLog { get; set; } = new();
     public int Servers { get; set; } = 1;
     public bool Preemptive { get; set; }
     public int CustomersServed { get; set; }

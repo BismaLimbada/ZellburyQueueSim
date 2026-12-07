@@ -53,3 +53,12 @@ male lambda = 0.3102, mu = 0.6667.
 ## History
 
 The History tab records every run of the session (download as CSV, clear). Choose a configuration and its runs are shown side by side with mean, min and max.
+
+## Simulator outputs
+
+- **Performance measures** (four cards): average wait, server utilization, average queue length, average total time in system.
+- **Event trace table**: one row per processed event (clock, event, state change, queue length, servers busy), as in the lecture notes.
+- **Replications**: "Run replications" repeats the chosen configuration n times (2 to 200, default 30), each run with its own automatic seed,
+  and reports mean, standard deviation, 95% confidence interval (mean ± t(0.975, n-1)·s/√n), min, max and the theoretical value for each measure.
+  Every replication is also recorded in the Run History.
+- The cumulative Poisson table is shown only for M arrivals (M/M and M/G); G/G arrivals do not use it.

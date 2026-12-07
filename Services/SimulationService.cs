@@ -30,6 +30,16 @@ public record RunRecord(
     int Customers, double FinalCp, double AvgWait, double AvgTurnaround, double AvgResponse, double AvgQueueLength,
     double Utilization, double EndTime, int RunLength);
 
+/// <summary>One KPI over N replications: mean, standard deviation, 95% confidence interval, min, max (and the theoretical value).</summary>
+public record ReplicationStat(string Name, string Unit, double Mean, double StdDev, double HalfWidth, double Min, double Max, double? Theory)
+{
+    public double Low => Mean - HalfWidth;
+    public double High => Mean + HalfWidth;
+    public bool? TheoryInside => Theory is null ? null : Theory >= Low && Theory <= High;
+}
+
+public record ReplicationSummary(int N, List<ReplicationStat> Stats, RunOutput Last);
+
 public class SimulationService
 {
     private readonly ZellburyDataService _data;
@@ -51,6 +61,35 @@ public class SimulationService
         return sb.ToString();
     }
     public SimulationService(ZellburyDataService data) => _data = data;
+
+    /// <summary>
+    /// Independent replications: the same configuration run n times, each with its own automatic seed (so each is a different random run).
+    /// For every KPI the mean over the n runs is reported with a 95% confidence interval t(0.975, n-1) x s / sqrt(n).
+    /// Every replication is also recorded in the run history.
+    /// </summary>
+    public ReplicationSummary RunReplications(CounterType counter, ArrivalServiceModel model, int servers, bool preemptive,
+                                              double lambda, double mu, int horizon, int n)
+    {
+        var outs = new List<RunOutput>();
+        for (int i = 0; i < n; i++) outs.Add(Run(counter, model, servers, preemptive, lambda, mu, horizon));
+        var th = outs[0].Theory;
+        ReplicationStat Make(string name, string unit, Func<SimulationResult, double> f, double? theory)
+        {
+            var v = outs.Select(o => f(o.Result)).ToList();
+            return new ReplicationStat(name, unit, StatisticsService.Mean(v), StatisticsService.StdDev(v),
+                                       StatisticsService.CiHalfWidth95(v), v.Min(), v.Max(), theory);
+        }
+        var stats = new List<ReplicationStat>
+        {
+            Make("Average wait", "min", r => r.AverageWaitingTime, th.IsStable ? th.Wq : null),
+            Make("Average time in system (turnaround)", "min", r => r.AverageTimeInSystem, th.IsStable ? th.W : null),
+            Make("Average response time", "min", r => r.AverageResponseTime, th.IsStable && !preemptive ? th.Wq : null),
+            Make("Average queue length (Lq)", "customers", r => r.AverageQueueLength, th.IsStable ? th.Lq : null),
+            Make("Server utilization", "", r => r.ServerUtilization, th.IsStable ? th.Rho : null),
+            Make("Customers served", "", r => r.Customers.Count, null),
+        };
+        return new ReplicationSummary(n, stats, outs[^1]);
+    }
 
     // Priority classes (the field data has none): P(1)=0.3, P(2)=0.4, P(3)=0.3, drawn from the same LCG.
     public static readonly double[] PriorityCumulative = { 0.3, 0.7, 1.0 };

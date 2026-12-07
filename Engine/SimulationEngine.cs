@@ -48,6 +48,9 @@ public static class SimulationEngine
         // queue ordering key: FIFO -> (arrival, id); priority -> (priority, arrival, id)
         var queue = new List<Job>();
         var trace = new List<QueueLengthSample> { new(0, 0) };
+        var log = new List<EventLogRow>();
+        string evText = "", change = "";
+        string Fmt(double v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         double clock = 0, last = 0, areaQ = 0;
         int maxQ = 0;
         long tokenSeq = 0;
@@ -101,8 +104,9 @@ public static class SimulationEngine
             if (ev.Kind == EventKind.Arrival)
             {
                 var j = jobs[ev.CustomerId];
+                evText = $"P{j.C.Id} arrives";
                 int idle = Array.FindIndex(srv, s => s.Running is null);
-                if (idle >= 0) StartOn(idle, j);
+                if (idle >= 0) { StartOn(idle, j); change = $"Server {idle + 1} is idle: P{j.C.Id} starts service"; }
                 else
                 {
                     int victim = -1;
@@ -122,8 +126,9 @@ public static class SimulationEngine
                         srv[victim].Running = null;
                         queue.Add(v);
                         StartOn(victim, j);
+                        change = $"All servers busy; P{j.C.Id} (priority {j.C.Priority}) interrupts P{v.C.Id} (priority {v.C.Priority}) on Server {victim + 1}; P{v.C.Id} returns to the queue with {Fmt(v.Remaining)} min left";
                     }
-                    else queue.Add(j);
+                    else { queue.Add(j); change = "All servers busy: joins the queue"; }
                 }
             }
             else
@@ -135,15 +140,24 @@ public static class SimulationEngine
                 done.C.ServiceEndTime = clock; done.C.IsCompleted = true;
                 sv.Running = null;
                 var next = PopBest();
-                if (next is not null) StartOn(ev.Server, next);
+                evText = $"P{done.C.Id} departs (Server {ev.Server + 1})";
+                change = $"P{done.C.Id} leaves the system";
+                if (next is not null)
+                {
+                    bool resumed = next.Started;
+                    StartOn(ev.Server, next);
+                    change += resumed ? $"; Server {ev.Server + 1} resumes P{next.C.Id} ({Fmt(next.Remaining)} min left)" : $"; Server {ev.Server + 1} starts P{next.C.Id} from the queue";
+                }
+                else change += $"; Server {ev.Server + 1} becomes idle";
             }
             Sample();
+            log.Add(new EventLogRow(log.Count + 1, clock, evText, change, queue.Count, srv.Count(x => x.Running is not null)));
         }
 
         double total = Math.Max(clock, 1e-9);
         var res = new SimulationResult
         {
-            Customers = customers, QueueLengthTrace = trace, Servers = servers, Preemptive = preemptive,
+            Customers = customers, QueueLengthTrace = trace, EventLog = log, Servers = servers, Preemptive = preemptive,
             CustomersServed = customers.Count(c => c.IsCompleted), SimulationEndTime = clock,
             MaximumQueueLength = maxQ, AverageQueueLength = areaQ / total,
             BusyTimePerServer = srv.Select(s => s.Busy).ToArray(),

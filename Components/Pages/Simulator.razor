@@ -55,12 +55,21 @@
         ρ = λ/(c·μ) = @F(lambdaIn / (servers * Math.Max(muIn, 1e-9)), 3) &nbsp;
         Ca² = @F(ShownCa2, 3) &nbsp; Cs² = @F(ShownCs2, 3) &nbsp; (M: exactly 1; G: from all @est.N rows of the counter's data)
     </div>
+    @if (InputsValid && !RepsValid)
+    {
+        <p class="rho-line"><span class="tag tag-bad">The number of replications must be a whole number from 2 to 200.</span></p>
+    }
     @if (!InputsValid)
     {
         <p class="rho-line"><span class="tag tag-bad">λ must be between 0.01 and 50, μ must be positive and the run length must be a whole number from 1 to 600 minutes; negative values are not allowed.</span></p>
     }
     <div class="btn-row">
         <button class="btn-run" disabled="@(!InputsValid)" @onclick="RunSim">Run</button>
+        <label class="field" style="display:inline-flex; flex-direction:row; align-items:center; gap:8px; margin:0 0 0 14px;">
+            <span>Replications</span>
+            <input type="number" min="2" max="200" step="1" data-positive style="width:90px" @bind="repsIn" @bind:event="oninput" />
+        </label>
+        <button class="btn-run" disabled="@(!InputsValid || !RepsValid)" @onclick="RunReps">Run replications</button>
         <button class="btn-reset" @onclick="LoadData">Load λ, μ from @(counter == CounterType.FemaleCounter ? "female" : "male") data</button>
     </div>
 
@@ -88,14 +97,42 @@
 {
     var res = run.Result;
     <section class="panel">
-        <h2>Run summary — @run.ModelName, @(run.Preemptive ? "preemptive priority" : "FIFO"), @(counter == CounterType.FemaleCounter ? "Female" : "Male") counter, λ = @F(run.Lambda, 4), μ = @F(run.Mu, 4)</h2>
+        <h2>Performance measures — @run.ModelName, @(run.Preemptive ? "preemptive priority" : "FIFO"), @(counter == CounterType.FemaleCounter ? "Female" : "Male") counter, λ = @F(run.Lambda, 4), μ = @F(run.Mu, 4)</h2>
         <div class="ticker">
-            <div class="ticker-item"><div class="ticker-value">@res.Customers.Count</div><div class="ticker-label">customers generated and served</div></div>
-            <div class="ticker-item"><div class="ticker-value">@F(res.FinalCp, 5)</div><div class="ticker-label">last CP of the Poisson table</div></div>
-            <div class="ticker-item"><div class="ticker-value">@F(res.ServerUtilization, 3)</div><div class="ticker-label">total server utilization (busy / total)</div></div>
-            <div class="ticker-item"><div class="ticker-value">@F(res.SimulationEndTime, 1)<small>min</small></div><div class="ticker-label">simulation end time</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.AverageWaitingTime, 2)<small>min</small></div><div class="ticker-label">Avg. wait time<br />(turnaround − service)</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.ServerUtilization * 100, 1)%</div><div class="ticker-label">Server utilization<br />(busy time / total time)</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.AverageQueueLength, 2)</div><div class="ticker-label">Avg. queue length<br />(time-weighted, max @res.MaximumQueueLength)</div></div>
+            <div class="ticker-item"><div class="ticker-value">@F(res.AverageTimeInSystem, 2)<small>min</small></div><div class="ticker-label">Avg. total time in system<br />(arrival to departure)</div></div>
         </div>
-        <p class="hint">Stopped because: @res.StoppedBy. Poisson mean m = λ = @F(res.PoissonMean, 4) per min (run length @res.HorizonMinutes min).</p>
+        <p class="hint">@res.Customers.Count customers were generated and all were served; the simulation ended at @F(res.SimulationEndTime, 1) min (run length @res.HorizonMinutes min, then the queue drained). Avg. response time (first start − arrival) = @F(res.AverageResponseTime, 2) min.</p>
+    </section>
+
+    @if (rep is not null)
+    {
+        <section class="panel">
+            <h2>Replications — @rep.N independent runs, 95% confidence intervals</h2>
+            <p class="hint">Each replication is a separate random run of the same configuration. The interval is mean ± t(0.975, @(rep.N - 1))·s/√@rep.N. The theoretical value is a long-run steady-state number, so a short run that starts empty can sit below it (a warm-up period is not removed). The last replication is shown in detail below.</p>
+            <div class="table-scroll table-scroll-auto">
+                <table class="table">
+                    <thead><tr><th>Measure</th><th>Mean</th><th>Std dev</th><th>95% CI</th><th>Min</th><th>Max</th><th>Theory</th><th>Theory in CI?</th></tr></thead>
+                    <tbody>
+                    @foreach (var r in rep.Stats)
+                    {
+                        <tr><td><strong>@r.Name</strong>@(r.Unit == "" ? "" : $" ({r.Unit})")</td><td><strong>@F(r.Mean, 3)</strong></td><td>@F(r.StdDev, 3)</td>
+                            <td>@F(r.Low, 3) to @F(r.High, 3)</td><td>@F(r.Min, 3)</td><td>@F(r.Max, 3)</td>
+                            <td>@(r.Theory is null ? "—" : F(r.Theory.Value, 3))</td><td>@(r.TheoryInside is null ? "—" : r.TheoryInside.Value ? "yes" : "no")</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+
+    @if (!run.ModelName.StartsWith("G/G"))
+    {
+    <section class="panel">
+        <h2>Arrivals per minute: cumulative Poisson table</h2>
+        <p class="hint">Stopped building the table because: @res.StoppedBy. Poisson mean m = λ = @F(res.PoissonMean, 4) per min. For every minute of the run one 5-digit random number is looked up here to get the number of arrivals x in that minute.</p>
         <div class="split">
             <div class="table-scroll table-scroll-auto"><table class="table">
                 <thead><tr><th>x (arrivals per min)</th><th>P(x)</th><th>CP</th><th>Cumulative lookup</th></tr></thead>
@@ -108,11 +145,28 @@
             <div class="chart-box" style="height:240px"><canvas id="utilTraceChart"></canvas></div>
         </div>
     </section>
+    }
 
     <section class="panel">
         <h2>Gantt chart</h2>
         <p class="hint">Top: arrival markers and the grey bars show how long each customer waited in the queue. Below: one lane per server; a coloured block is service (@(run.Preemptive ? "red = priority 1, amber = priority 2, green = priority 3; a preempted customer appears as two or more blocks" : "FIFO: one colour for all customers")) with the customer number inside and the start and end time under it. Scroll sideways for long runs.</p>
         <div id="ganttHost" style="overflow:auto; max-height:720px; border:1px solid var(--line); border-radius:6px;"></div>
+    </section>
+
+    <section class="panel">
+        <h2>Event trace table</h2>
+        <p class="hint">The clock jumps from event to event (next-event time advance): the engine takes the earliest event from the Future Event List, advances the clock, updates the state and may schedule new events. One row per processed event@(res.EventLog.Count > traceLimit ? $" (first {traceLimit} of {res.EventLog.Count} shown)" : "").</p>
+        <div class="table-scroll">
+            <table class="table">
+                <thead><tr><th>#</th><th>Clock (min)</th><th>Event</th><th>State change</th><th>Queue length</th><th>Servers busy</th></tr></thead>
+                <tbody>
+                @foreach (var e in res.EventLog.Take(traceLimit))
+                {
+                    <tr><td>@e.No</td><td>@F(e.Clock, 2)</td><td>@e.Event</td><td>@e.StateChange</td><td>@e.QueueLength</td><td>@e.BusyServers/@res.Servers</td></tr>
+                }
+                </tbody>
+            </table>
+        </div>
     </section>
 
     <section class="panel">
@@ -177,7 +231,7 @@
         <h2>Real observed vs Theoretical vs Simulated</h2>
         <div class="table-scroll table-scroll-auto">
             <table class="table">
-                <thead><tr><th>Measure</th><th>Real observed (one cashier)</th><th>Theoretical @run.ModelName</th><th>Simulated</th></tr></thead>
+                <thead><tr><th>Measure</th><th>Real observed (one cashier@(run.Servers > 1 ? ", compare with c = 1" : ""))</th><th>Theoretical @run.ModelName</th><th>Simulated</th></tr></thead>
                 <tbody>
                     <tr><td>Wq (average wait, min)</td><td>@F(run.Observed.Wq, 3)</td><td>@T(th.Wq)</td><td>@F(res.AverageWaitingTime, 3)</td></tr>
                     <tr><td>W (average time in system, min)</td><td>@F(run.Observed.W, 3)</td><td>@T(th.W)</td><td>@F(res.AverageTimeInSystem, 3)</td></tr>
@@ -221,6 +275,10 @@
     private bool InputsValid => lambdaIn >= 0.01 && lambdaIn <= 50 && muIn > 0 && horizonIn >= 1 && horizonIn <= 600;
 
     private RunOutput? run;
+    private ReplicationSummary? rep;
+    private int repsIn = 30;
+    private bool RepsValid => repsIn >= 2 && repsIn <= 200;
+    private const int traceLimit = 400;
     private bool chartsPending;
     private TheoreticalResult th => run!.Theory;
     private CounterEstimate est => Sim_Data.GetEstimate(counter, null);
@@ -245,6 +303,15 @@
     {
         if (!InputsValid) return;
         run = Sim.Run(counter, model, servers, preemptive, lambdaIn, muIn, horizonIn);
+        rep = null;
+        chartsPending = true;
+    }
+
+    private void RunReps()
+    {
+        if (!InputsValid || !RepsValid) return;
+        rep = Sim.RunReplications(counter, model, servers, preemptive, lambdaIn, muIn, horizonIn, repsIn);
+        run = rep.Last;
         chartsPending = true;
     }
 
@@ -255,6 +322,7 @@
         var r = run.Result;
         var ids = r.Customers.Select(c => "P" + c.Id).ToArray();
 
+        if (!run.ModelName.StartsWith("G/G"))
         await JS.InvokeVoidAsync("zellburyCharts.renderLineChart", "utilTraceChart",
             r.CpTrace.Select(t => t.X.ToString()).ToArray(),
             new object[] {

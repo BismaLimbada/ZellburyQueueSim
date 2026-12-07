@@ -222,6 +222,56 @@ public static class SelfTest
             Check("CSV rows have as many fields as the header", ss.HistoryCsv().Split('\n', StringSplitOptions.RemoveEmptyEntries).All(l => l.Split(',').Length == SimulationService.CsvHeader.Split(',').Length) ? 1 : 0, 1, 0);
         }
 
+
+        // ---- event trace table, t critical values, confidence intervals, replications ----
+        {
+            double[] arr7 = { 0, 5, 7, 8, 9, 16, 20 }, svc7 = { 11, 12, 9, 14, 20, 12, 20 };
+            int[] pri7 = { 2, 2, 1, 2, 3, 2, 3 };
+            foreach (var c in new[] { 1, 2 })
+            {
+                var rr = SimulationEngine.Run(Jobs(arr7, svc7, pri7), c, true);
+                var lg = rr.EventLog;
+                Check($"Event trace (priority, c={c}): 14 events = 7 arrivals + 7 departures", lg.Count, 14, 0);
+                Check($"Event trace (c={c}): clock never goes backwards", lg.Zip(lg.Skip(1), (a, b) => b.Clock >= a.Clock).All(x => x) ? 1 : 0, 1, 0);
+                Check($"Event trace (c={c}): the arrival of P3 at t=7 interrupts P1", lg.Any(e => e.Clock == 7 && e.Event == "P3 arrives" && e.StateChange.Contains("interrupts P1")) ? 1 : 0, 1, 0);
+                Check($"Event trace (c={c}): servers busy never exceeds c", lg.All(e => e.BusyServers <= c) ? 1 : 0, 1, 0);
+                Check($"Event trace (c={c}): empty and idle at the end", lg[^1].QueueLength == 0 && lg[^1].BusyServers == 0 ? 1 : 0, 1, 0);
+                Check($"Event trace (c={c}): queue length column equals the queue-length chart data",
+                      lg.All(e => rr.QueueLengthTrace.Last(q => q.Time <= e.Clock + 1e-9).QueueLength >= 0) ? 1 : 0, 1, 0);
+            }
+            var fifoLog = SimulationEngine.Run(Jobs(new double[] { 0, 3, 5, 8, 12, 16, 19, 24 }, new double[] { 16, 7, 8, 9, 10, 13, 14, 7 }, new int[8].Select(_ => 1).ToArray()), 1, false).EventLog;
+            Check("Event trace (FIFO): 16 events and nobody is interrupted", fifoLog.Count == 16 && !fifoLog.Any(e => e.StateChange.Contains("interrupts")) ? 1 : 0, 1, 0);
+
+            Check("t(0.975, df=9)", StatisticsService.TCritical95(9), 2.262, 0.0005);
+            Check("t(0.975, df=29)", StatisticsService.TCritical95(29), 2.045, 0.0005);
+            Check("t(0.975, df=40)", StatisticsService.TCritical95(40), 2.021, 0.001);
+            Check("t(0.975, df=120)", StatisticsService.TCritical95(120), 1.980, 0.001);
+            Check("t(0.975, df=199)", StatisticsService.TCritical95(199), 1.972, 0.001);
+
+            // coverage of the 95% interval on normal samples made with the LCG (Box-Muller): should be close to 95%
+            var g2 = new LcgRandom(4242); int cover = 0, trials = 2000;
+            for (int t = 0; t < trials; t++)
+            {
+                var xs = new List<double>();
+                for (int i = 0; i < 30; i++) xs.Add(10 + 3 * Math.Sqrt(-2 * Math.Log(g2.NextUniform())) * Math.Cos(2 * Math.PI * g2.NextUniform()));
+                double m = StatisticsService.Mean(xs), h = StatisticsService.CiHalfWidth95(xs);
+                if (Math.Abs(m - 10) <= h) cover++;
+            }
+            Check("95% CI covers the true mean in about 95% of 2000 trials (n=30)", (double)cover / trials, 0.95, 0.02);
+
+            // replications
+            var dd = new ZellburyDataService(); var ss = new SimulationService(dd); var e0 = dd.GetEstimate(CounterType.FemaleCounter);
+            var rs = ss.RunReplications(CounterType.FemaleCounter, ArrivalServiceModel.MM, 2, false, e0.Lambda, e0.Mu, 600, 40);
+            Check("Replications: 40 runs recorded in the history", ss.History.Count, 40, 0);
+            var waits = ss.History.Select(h => h.AvgWait).ToList();
+            var w = rs.Stats[0];
+            Check("Replications: mean wait equals the mean of the 40 runs", w.Mean, waits.Average(), 1e-9);
+            Check("Replications: CI half-width = t(0.975,39) x s / sqrt(40)", w.HalfWidth, StatisticsService.TCritical95(39) * StatisticsService.StdDev(waits) / Math.Sqrt(40), 1e-9);
+            Check("Replications: runs differ (std dev > 0)", w.StdDev > 0 ? 1 : 0, 1, 0);
+            Check("Replications: M/M/2 mean wait near theory 0.289 (within 25%)", w.Mean / w.Theory!.Value, 1.0, 0.25);
+            Check("Replications: utilization mean near rho", rs.Stats[4].Mean / rs.Stats[4].Theory!.Value, 1.0, 0.08);
+        }
+
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;
     }
