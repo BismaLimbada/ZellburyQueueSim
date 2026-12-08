@@ -1,4 +1,4 @@
-// Thin Chart.js interop layer called from Blazor via IJSRuntime.
+﻿// Thin Chart.js interop layer called from Blazor via IJSRuntime.
 // Chart.js itself is loaded locally from wwwroot/js/chart.umd.js (see App.razor).
 window.zellburyCharts = (function () {
     const instances = {};
@@ -21,7 +21,7 @@ window.zellburyCharts = (function () {
         return {
             responsive: true,
             maintainAspectRatio: false,
-            animation: { duration: 200 },
+            animation: false,
             plugins: { legend: { display: true, position: 'top', labels: { color: INK, font: { size: 11 } } } },
             scales: {
                 x: { title: { display: !!xTitle, text: xTitle || '', color: INK }, ticks: { color: INK, font: { size: 10 }, maxTicksLimit: 12, maxRotation: 0 }, grid: { color: GRID } },
@@ -35,11 +35,20 @@ window.zellburyCharts = (function () {
         destroy(canvasId);
         const ctx = document.getElementById(canvasId);
         if (!ctx) return;
+        // Downsample large series to keep rendering fast.
+        const maxPts = 400;
+        let useLabels = labels;
+        let useSeries = series;
+        if (labels.length > maxPts) {
+            const step = Math.ceil(labels.length / maxPts);
+            useLabels = labels.filter((_, i) => i % step === 0 || i === labels.length - 1);
+            useSeries = series.map(s => ({ ...s, data: s.data.filter((_, i) => i % step === 0 || i === s.data.length - 1) }));
+        }
         instances[canvasId] = new Chart(ctx, {
             type: 'line',
             data: {
-                labels: labels,
-                datasets: series.map(s => ({
+                labels: useLabels,
+                datasets: useSeries.map(s => ({
                     label: s.label,
                     data: s.data,
                     borderColor: s.color || '#2f5fd6',
@@ -86,39 +95,25 @@ window.zellburyCharts = (function () {
         });
     }
 
-    // Two series on two y axes: arrival time (left) and inter-arrival time (right) against customer number.
-    function renderDualAxis(canvasId, labels, left, right, leftLabel, rightLabel, xTitle) {
-        destroy(canvasId);
-        const ctx = document.getElementById(canvasId);
-        if (!ctx) return;
-        const o = baseOptions(leftLabel, xTitle);
-        o.scales.y1 = { position: 'right', beginAtZero: true, title: { display: true, text: rightLabel, color: INK },
-                        ticks: { color: INK, font: { size: 10 } }, grid: { drawOnChartArea: false } };
-        instances[canvasId] = new Chart(ctx, {
-            type: 'line',
-            data: { labels: labels, datasets: [
-                { label: leftLabel, data: left, borderColor: ACCENT, backgroundColor: ACCENT, borderWidth: 2, pointRadius: 1.5, yAxisID: 'y', tension: 0 },
-                { label: rightLabel, data: right, borderColor: '#d9822b', backgroundColor: '#d9822b', borderWidth: 1.5, pointRadius: 2, yAxisID: 'y1', tension: 0 }
-            ] },
-            options: o
-        });
-    }
-
-    // Gantt chart. Top: arrival markers and one grey "waiting" row per customer that had to wait.
-    // Below: one lane per server; coloured block = service (colour by priority), customer number inside,
-    // start time above-left and end time below the block. A preempted customer has several blocks.
-    // segs  = [[server, start, end, customerId, priority], ...]   waits = [[server, arrival, firstStart, customerId], ...]
+    // Gantt chart. Compact, fast version:
+    // - one lane per server; coloured block = service (colour by priority)
+    // - light grey bar on the same lane = waiting time before first service
+    // - arrival markers shown along the top (staggered)
+    // segs  = [[server, start, end, customerId, priority], ...]
+    // waits = [[server, arrival, firstStart, customerId], ...]
     function renderServerGantt(containerId, servers, endTime, segs, waits, byPriority) {
         const host = document.getElementById(containerId);
         if (!host) return;
         host.innerHTML = '';
         const colors = { 1: '#d64545', 2: '#e9a820', 3: '#3aa65b' };
-        const waiting = waits.filter(w => w[2] > w[1] + 1e-9).sort((a, b) => a[1] - b[1]);
-        const left = 90, right = 30, legendH = 34, arrH = 34, waitRow = 24, laneH = 84, axisH = 44;
-        const ppm = Math.max(14, Math.min(60, 1500 / Math.max(endTime, 1)));
-        const w = left + endTime * ppm + right;
-        const waitTop = legendH + arrH;
-        const lanesTop = waitTop + (waiting.length ? waiting.length * waitRow + 28 : 0);
+        const left = 96, right = 36, legendH = 36, arrH = 44, laneH = 88, axisH = 48;
+        // Cap pixel density so very long simulations don't create huge laggy canvases.
+        const safeEnd = Math.max(endTime, 1);
+        const ppm = Math.max(8, Math.min(60, 1400 / safeEnd));
+        const chartW = Math.min(safeEnd * ppm, 6000);
+        const scaleX = chartW / safeEnd;
+        const w = left + chartW + right;
+        const lanesTop = legendH + arrH;
         const h = lanesTop + servers * laneH + axisH;
         const dpr = window.devicePixelRatio || 1;
         const cv = document.createElement('canvas');
@@ -126,106 +121,123 @@ window.zellburyCharts = (function () {
         host.appendChild(cv);
         const g = cv.getContext('2d');
         g.scale(dpr, dpr);
-        const X = t => left + t * ppm;
+        const X = t => left + t * scaleX;
         const FONT = 'system-ui, -apple-system, Segoe UI, sans-serif';
         g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
 
         // time grid
-        const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500];
-        const step = steps.find(v => v * ppm >= 55) || 500;
-        g.strokeStyle = '#e3e8ef'; g.lineWidth = 1;
-        for (let t = 0; t <= endTime + 1e-9; t += step) {
-            g.beginPath(); g.moveTo(X(t), legendH); g.lineTo(X(t), lanesTop + servers * laneH); g.stroke();
+        const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+        const step = steps.find(v => v * scaleX >= 60) || 1000;
+        g.strokeStyle = '#e6eaf0'; g.lineWidth = 1;
+        for (let t = 0; t <= safeEnd + 1e-9; t += step) {
+            const x = X(t);
+            g.beginPath(); g.moveTo(x, legendH); g.lineTo(x, lanesTop + servers * laneH); g.stroke();
         }
 
         // legend
-        g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = '13px ' + FONT;
+        g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = '12px ' + FONT;
         let lx = left;
         const items = byPriority
-            ? [['Priority 1 (highest)', colors[1]], ['Priority 2', colors[2]], ['Priority 3', colors[3]], ['Waiting in queue', 'rgba(120,128,140,0.55)']]
-            : [['Service', '#2f5fd6'], ['Waiting in queue', 'rgba(120,128,140,0.55)']];
+            ? [['Priority 1 (highest)', colors[1]], ['Priority 2', colors[2]], ['Priority 3', colors[3]], ['Waiting (before first service)', 'rgba(120,128,140,0.45)']]
+            : [['Service', '#2f5fd6'], ['Waiting (before first service)', 'rgba(120,128,140,0.45)']];
         items.forEach(it => {
-            g.fillStyle = it[1]; g.fillRect(lx, 11, 18, 14);
-            g.fillStyle = '#1f2937'; g.fillText(it[0], lx + 24, 18);
-            lx += 24 + g.measureText(it[0]).width + 26;
+            g.fillStyle = it[1]; g.fillRect(lx, 10, 18, 14);
+            g.strokeStyle = '#cfd6e0'; g.lineWidth = 0.5; g.strokeRect(lx, 10, 18, 14);
+            g.fillStyle = '#1f2937'; g.fillText(it[0], lx + 24, 17);
+            lx += 24 + g.measureText(it[0]).width + 28;
         });
 
-        // arrival markers
-        g.fillStyle = '#1f2937'; g.font = 'bold 12px ' + FONT; g.textAlign = 'right';
-        g.fillText('Arrivals', left - 10, legendH + arrH / 2);
+        // arrival markers (stagger labels to reduce overlap)
+        g.fillStyle = '#1f2937'; g.font = 'bold 12px ' + FONT; g.textAlign = 'right'; g.textBaseline = 'middle';
+        g.fillText('Arrivals', left - 10, legendH + 18);
         const arr = {};
         waits.forEach(wt => { arr[wt[3]] = wt[1]; });
-        const ids = Object.keys(arr).map(Number).sort((a, b) => arr[a] - arr[b]);
+        const ids = Object.keys(arr).map(Number).sort((a, b) => arr[a] - arr[b] || a - b);
         let lastX = -1e9, level = 0;
-        g.textAlign = 'center';
-        ids.forEach(id => {
+        const maxLabels = 80; // avoid thousands of text draws
+        const labelEvery = Math.max(1, Math.ceil(ids.length / maxLabels));
+        ids.forEach((id, idx) => {
             const x = X(arr[id]);
-            level = (x - lastX < 26) ? (level + 1) % 2 : 0;
+            level = (x - lastX < 28) ? (level + 1) % 3 : 0;
             lastX = x;
-            g.fillStyle = '#1f2937';
-            g.beginPath(); g.moveTo(x, legendH + 26); g.lineTo(x - 5, legendH + 17); g.lineTo(x + 5, legendH + 17); g.closePath(); g.fill();
-            g.font = '11px ' + FONT;
-            g.fillText('P' + id, x, legendH + 8 + level * 0);
+            g.strokeStyle = '#9ca3af'; g.lineWidth = 1;
+            g.beginPath(); g.moveTo(x, legendH + 30); g.lineTo(x, legendH + arrH - 2); g.stroke();
+            g.fillStyle = '#374151';
+            g.beginPath(); g.moveTo(x, legendH + 34); g.lineTo(x - 4, legendH + 26); g.lineTo(x + 4, legendH + 26); g.closePath(); g.fill();
+            if (idx % labelEvery === 0 || ids.length <= maxLabels) {
+                g.font = '10px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'bottom';
+                g.fillStyle = '#374151';
+                g.fillText('P' + id, x, legendH + 26 - level * 9);
+            }
         });
-
-        // waiting rows
-        if (waiting.length) {
-            g.fillStyle = '#1f2937'; g.font = 'bold 12px ' + FONT; g.textAlign = 'right';
-            g.fillText('Waiting', left - 10, waitTop + 10);
-            waiting.forEach((wt, i) => {
-                const y = waitTop + 20 + i * waitRow;
-                g.fillStyle = 'rgba(120,128,140,0.55)';
-                g.fillRect(X(wt[1]), y, (wt[2] - wt[1]) * ppm, waitRow - 7);
-                g.fillStyle = '#1f2937'; g.font = '12px ' + FONT; g.textAlign = 'right';
-                g.fillText('P' + wt[3], X(wt[1]) - 6, y + (waitRow - 7) / 2);
-                g.textAlign = 'left';
-                g.fillText((wt[2] - wt[1]).toFixed(1) + ' min', X(wt[2]) + 6, y + (waitRow - 7) / 2);
-            });
-        }
 
         // server lanes
         for (let s = 0; s < servers; s++) {
             const y = lanesTop + s * laneH;
-            g.fillStyle = s % 2 ? '#f3f6fa' : '#fafbfd';
-            g.fillRect(left, y, endTime * ppm, laneH);
-            g.strokeStyle = '#cfd6e0'; g.strokeRect(left, y, endTime * ppm, laneH);
-            g.fillStyle = '#1f2937'; g.font = 'bold 14px ' + FONT; g.textAlign = 'right'; g.textBaseline = 'middle';
+            g.fillStyle = s % 2 ? '#f6f8fb' : '#fbfcfe';
+            g.fillRect(left, y, chartW, laneH);
+            g.strokeStyle = '#cfd6e0'; g.lineWidth = 1; g.strokeRect(left, y, chartW, laneH);
+            g.fillStyle = '#1f2937'; g.font = 'bold 13px ' + FONT; g.textAlign = 'right'; g.textBaseline = 'middle';
             g.fillText('Server ' + (s + 1), left - 10, y + laneH / 2);
         }
 
+        // waiting bars (compact: drawn on the server lane, no extra rows)
+        waits.forEach(wt => {
+            const start = wt[1], first = wt[2];
+            if (first <= start + 1e-9) return;
+            const server = wt[0];
+            const y = lanesTop + (server - 1) * laneH + 28;
+            const bh = 32;
+            const x0 = X(start), bw = Math.max((first - start) * scaleX, 1);
+            g.fillStyle = 'rgba(120,128,140,0.25)';
+            g.fillRect(x0, y, bw, bh);
+            g.strokeStyle = 'rgba(120,128,140,0.55)'; g.lineWidth = 0.8; g.strokeRect(x0, y, bw, bh);
+        });
+
         // service blocks
         segs.forEach(sg => {
-            const y = lanesTop + (sg[0] - 1) * laneH + 20, bh = 38;
-            const x0 = X(sg[1]), bw = Math.max((sg[2] - sg[1]) * ppm, 3);
+            const y = lanesTop + (sg[0] - 1) * laneH + 28, bh = 32;
+            const x0 = X(sg[1]), bw = Math.max((sg[2] - sg[1]) * scaleX, 2);
             g.fillStyle = byPriority ? (colors[sg[4]] || '#2f5fd6') : '#2f5fd6';
             g.fillRect(x0, y, bw, bh);
-            g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.strokeRect(x0, y, bw, bh);
+            g.strokeStyle = '#ffffff'; g.lineWidth = 1; g.strokeRect(x0, y, bw, bh);
+
+            const name = 'P' + sg[3];
             g.textBaseline = 'middle'; g.textAlign = 'center';
-            if (bw >= 26) {
+            g.font = 'bold 11px ' + FONT;
+            if (bw >= g.measureText(name).width + 8) {
                 g.fillStyle = (byPriority && sg[4] === 2) ? '#1f2937' : '#ffffff';
-                g.font = 'bold ' + (bw >= 40 ? 15 : 12) + 'px ' + FONT;
-                g.fillText('P' + sg[3], x0 + bw / 2, y + bh / 2);
+                g.fillText(name, x0 + bw / 2, y + bh / 2);
+            } else if (bw >= 10) {
+                // tiny block: skip label to reduce clutter
             }
-            // start (above-left) and end (below) times
-            g.fillStyle = '#1f2937'; g.font = '11px ' + FONT;
-            g.textAlign = 'left'; g.textBaseline = 'bottom';
-            g.fillText(fmt(sg[1]), x0 + 1, y - 3);
-            g.textAlign = 'right'; g.textBaseline = 'top';
-            g.fillText(fmt(sg[2]), x0 + bw - 1, y + bh + 4);
-            if (bw < 26) {   // too narrow for a label inside: put it under the block
-                g.textAlign = 'center'; g.font = 'bold 11px ' + FONT;
-                g.fillText('P' + sg[3], x0 + bw / 2, y + bh + 17);
+
+            // start/end times only when block is wide enough to avoid clutter
+            if (bw >= 70) {
+                g.fillStyle = '#1f2937'; g.font = '10px ' + FONT;
+                g.textAlign = 'left'; g.textBaseline = 'top';
+                g.fillText(fmt(sg[1]), x0 + 2, y + bh + 2);
+                g.textAlign = 'right';
+                g.fillText(fmt(sg[2]), x0 + bw - 2, y + bh + 2);
+            } else if (bw >= 40) {
+                g.fillStyle = '#1f2937'; g.font = '10px ' + FONT;
+                g.textAlign = 'center'; g.textBaseline = 'top';
+                g.fillText(fmt(sg[2]), x0 + bw / 2, y + bh + 2);
             }
         });
 
         // time axis
         const axisY = lanesTop + servers * laneH;
-        g.fillStyle = '#1f2937'; g.font = '12px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'top';
-        for (let t = 0; t <= endTime + 1e-9; t += step) {
-            g.fillText(String(Math.round(t)), X(t), axisY + 8);
+        g.strokeStyle = '#9ca3af'; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(left, axisY); g.lineTo(left + chartW, axisY); g.stroke();
+        g.fillStyle = '#1f2937'; g.font = '11px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'top';
+        for (let t = 0; t <= safeEnd + 1e-9; t += step) {
+            const x = X(t);
+            g.beginPath(); g.moveTo(x, axisY); g.lineTo(x, axisY + 5); g.stroke();
+            g.fillText(String(Math.round(t * 100) / 100), x, axisY + 7);
         }
         g.textAlign = 'right';
-        g.fillText('time (min)', w - right, axisY + 26);
+        g.fillText('time (min)', w - right, axisY + 28);
     }
     function fmt(v) { return Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1); }
 
@@ -250,5 +262,29 @@ window.zellburyCharts = (function () {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    return { downloadText, renderLineChart, renderBarComparison, renderBarChart, renderDualAxis, renderServerGantt, destroy };
+    // Arrivals against simulation time: cumulative number of arrivals (step line, left axis) and the
+    // inter-arrival time of each arrival (points, right axis). x = time of the arrival in minutes.
+    function renderArrivalsVsTime(canvasId, times, cumulative, gaps) {
+        destroy(canvasId);
+        const ctx = document.getElementById(canvasId);
+        if (!ctx) return;
+        const o = baseOptions('Cumulative arrivals', 'Simulation time (min)');
+        o.scales.x = { type: 'linear', beginAtZero: true, title: { display: true, text: 'Simulation time (min)', color: INK },
+                       ticks: { color: INK, font: { size: 10 } }, grid: { color: GRID } };
+        o.scales.y1 = { position: 'right', beginAtZero: true, title: { display: true, text: 'Inter-arrival time (min)', color: INK },
+                        ticks: { color: INK, font: { size: 10 } }, grid: { drawOnChartArea: false } };
+        instances[canvasId] = new Chart(ctx, {
+            type: 'line',
+            data: { datasets: [
+                { label: 'Cumulative arrivals', data: times.map((t, i) => ({ x: t, y: cumulative[i] })), borderColor: ACCENT, backgroundColor: ACCENT,
+                  borderWidth: 2, pointRadius: 2, stepped: true, tension: 0, yAxisID: 'y' },
+                { label: 'Inter-arrival time (min)', data: times.map((t, i) => ({ x: t, y: gaps[i] })), borderColor: '#d9822b', backgroundColor: '#d9822b',
+                  showLine: false, pointRadius: 4, yAxisID: 'y1' }
+            ] },
+            options: o
+        });
+    }
+
+    return { downloadText, renderLineChart, renderBarComparison, renderBarChart, renderArrivalsVsTime, renderServerGantt, destroy };
 })();
+

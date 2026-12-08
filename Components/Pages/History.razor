@@ -1,8 +1,8 @@
-@page "/history"
+﻿@page "/history"
 @inject SimulationService Sim
 @inject IJSRuntime JS
 
-<PageTitle>Run History · Zellbury</PageTitle>
+<PageTitle>Run History - Zellbury</PageTitle>
 
 <div class="page-head">
     <h1>Run History</h1>
@@ -35,15 +35,15 @@ else
 {
     <section class="panel">
         <h2>Configurations</h2>
-        <p class="hint">Runs with the same counter, model, discipline, λ, μ and run length. Click a row to compare its runs.</p>
+        <p class="hint">Runs with the same counter, model, discipline, λ and μ. Click a row to compare its runs.</p>
         <div class="table-scroll table-scroll-auto">
             <table class="table">
-                <thead><tr><th>Counter</th><th>Model</th><th>Discipline</th><th>λ</th><th>μ</th><th>Length</th><th>Runs</th><th>Mean wait</th><th>Mean turnaround</th></tr></thead>
+                <thead><tr><th>Counter</th><th>Model</th><th>Discipline</th><th>λ</th><th>μ</th><th>Runs</th><th>Mean wait</th><th>Mean turnaround</th></tr></thead>
                 <tbody>
                 @foreach (var g in configs)
                 {
                     <tr class="@(g.Key == selected ? "row-flag" : "")" style="cursor:pointer" @onclick="() => selectedKey = g.Key">
-                        <td>@g.First().Counter</td><td>@g.First().Model</td><td>@g.First().Discipline</td><td>@F(g.First().Lambda, 4)</td><td>@F(g.First().Mu, 4)</td><td>@g.First().RunLength min</td>
+                        <td>@g.First().Counter</td><td>@g.First().Model</td><td>@g.First().Discipline</td><td>@F(g.First().Lambda, 4)</td><td>@F(g.First().Mu, 4)</td>
                         <td>@g.Count()</td><td>@F(g.Average(h => h.AvgWait), 3)</td><td>@F(g.Average(h => h.AvgTurnaround), 3)</td>
                     </tr>
                 }
@@ -54,7 +54,7 @@ else
 
     <section class="panel">
         <h2>Side-by-side comparison</h2>
-        <p class="hint">@(compare[0].Counter), @compare[0].Model, @compare[0].Discipline, λ = @F(compare[0].Lambda, 4), μ = @F(compare[0].Mu, 4), run length @compare[0].RunLength min. One column per run.</p>
+        <p class="hint">@(compare[0].Counter), @compare[0].Model, @compare[0].Discipline, λ = @F(compare[0].Lambda, 4), μ = @F(compare[0].Mu, 4). One column per run.</p>
         <div class="table-scroll">
             <table class="table">
                 <thead>
@@ -91,7 +91,7 @@ else
         new("End time (min)", h => h.EndTime, 1),
     };
 
-    private static string KeyOf(RunRecord h) => $"{h.Counter}|{h.Model}|{h.Discipline}|{h.Lambda:R}|{h.Mu:R}|{h.RunLength}";
+    private static string KeyOf(RunRecord h) => $"{h.Counter}|{h.Model}|{h.Discipline}|{h.Lambda:R}|{h.Mu:R}";
 
     private List<RunRecord> rows => Sim.History.Where(h => filter == "All" || h.Counter == filter).ToList();
     // configurations, the one with the most recent run first

@@ -1,4 +1,4 @@
-namespace ZellburyQueueSim.Models;
+﻿namespace ZellburyQueueSim.Models;
 
 public readonly record struct QueueLengthSample(double Time, int QueueLength);
 
@@ -7,8 +7,8 @@ public record EventLogRow(int No, double Clock, string Event, string StateChange
 
 public record PriorityStat(int Priority, int Count, double AvgTurnaround, double AvgWait, double AvgResponse, double AvgService, double AvgInterArrival);
 
-/// <summary>One row of the cumulative Poisson table: x arrivals per minute, P(x), CP (5 decimals) and the "cumulative lookup" column.
-/// Row x owns the 5-digit random numbers from Lookup to Cp.</summary>
+/// <summary>One row of the cumulative Poisson table: x (inter-arrival minutes), P(x), CP (5 decimals) and the "cumulative lookup" column.
+/// A random number that falls in [Lookup, next Lookup) maps to this x via an approximate-match lookup (VLOOKUP TRUE style).</summary>
 public record PoissonRow(int X, double Pmf, double Cp, double Lookup);
 
 /// <summary>Output of one run: per-customer records plus aggregates.</summary>
@@ -36,14 +36,12 @@ public class SimulationResult
     public double ServerUtilization { get; set; }
     public double SimulationEndTime { get; set; }
 
-    /// <summary>Cumulative Poisson table (mean = lambda) used as a lookup for the number of arrivals per minute.</summary>
+    /// <summary>Cumulative Poisson table (mean = 1/lambda) used as a lookup for inter-arrival minutes.</summary>
     public List<PoissonRow> CpTrace { get; set; } = new();
     /// <summary>Last CP of the table.</summary>
     public double FinalCp { get; set; }
-    /// <summary>Mean of the Poisson table = lambda (arrivals per minute).</summary>
+    /// <summary>Mean of the Poisson table = mean inter-arrival time (1/lambda).</summary>
     public double PoissonMean { get; set; }
-    /// <summary>Run length in minutes (the number of minutes for which arrivals were drawn).</summary>
-    public int HorizonMinutes { get; set; }
     public string StoppedBy { get; set; } = "";
 
     public List<PriorityStat> PriorityStats { get; set; } = new();

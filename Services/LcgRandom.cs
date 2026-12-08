@@ -1,13 +1,12 @@
 namespace ZellburyQueueSim.Services;
 
 /// <summary>
-/// Linear Congruential Generator (course notes):  x_i = (a x_{i-1} + b) mod m,   U_i = x_i / m.
+/// Linear Congruential Generator (course notes):  x_i = (a x_{i-1} + b) mod m,   U_i = (x_i + 0.5) / m (the 0.5 keeps U strictly between 0 and 1).
 /// The constants are fixed (m = 2^31, a = 1103515245, b = 12345); no seed is ever asked from the user.
 /// Every simulation run creates a new generator with an automatic starting value x0 taken from the system clock
 /// and scrambled by the LCG itself (see <see cref="AutoSeed"/>); nothing else (no System.Random) is used.
 /// The seed is never asked for, shown on a page or written to the CSV.
 /// They satisfy the Hull-Dobell full-period conditions (b odd, a-1 divisible by 4, m a power of 2).
-/// U is taken as (x + 0.5)/m so it lies strictly inside (0,1) and ln(U) is always finite.
 /// </summary>
 public class LcgRandom
 {
@@ -44,9 +43,6 @@ public class LcgRandom
 
     /// <summary>Next U in (0,1).</summary>
     public double NextUniform() => (NextInt() + 0.5) / _m;
-
-    /// <summary>Next 5-digit random number 0..99999 = floor(U x 100000), used to look up the cumulative Poisson table.</summary>
-    public int NextFiveDigit() => (int)Math.Floor(NextUniform() * 100000);
 
     /// <summary>Exponential variate, course formula X = -ln(U)/rate.</summary>
     public double NextExponential(double rate) => -Math.Log(NextUniform()) / rate;

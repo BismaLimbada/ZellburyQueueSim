@@ -14,18 +14,35 @@ public record CounterEstimate(
 
 /// <summary>
 /// The one complete dataset collected by Group 11 at the Zellbury outlet (Lucky One Mall, Karachi):
-/// 80 female + 70 male customers, three sample windows (11:00-12:00, 13:00-14:00, 15:30-17:20).
-/// Source: Zellbury_Data.pdf. Columns are clock times:
+/// 80 female + 70 male customers in four time frames, exactly as in Zellbury_Data.pdf:
+/// 11:00-12:00, 13:00-14:00, 15:30-16:20 and 16:20-17:20. Columns are clock times:
 ///   Arrival       = customer joins the checkout queue
 ///   Service Start = billing begins
 ///   Exit          = billing ends
 /// Times are stored as minutes since midnight; ToClock() turns them back into HH:mm.
-/// Inter-arrival gaps are taken only INSIDE a sample window (a gap longer than
-/// <see cref="SessionBreakMinutes"/> starts a new window and is not counted as a gap).
+/// Inter-arrival time (teacher convention): the first arrival of every time frame has inter-arrival time 0 and is
+/// counted like any other value, so there are as many inter-arrival times as customers (80 female, 70 male).
+/// No gap is ever measured across two time frames (for example 16:17 to 16:30 is not a gap).
 /// </summary>
 public class ZellburyDataService
 {
-    public const double SessionBreakMinutes = 45.0;
+    /// <summary>The four time frames of the data PDF, in order.</summary>
+    public static readonly string[] FrameLabels = { "11:00-12:00", "13:00-14:00", "15:30-16:20", "16:20-17:20" };
+    /// <summary>Number of rows (customers) in each time frame, female and male.</summary>
+    private static readonly int[] FemaleFrameRows = { 16, 23, 19, 22 };
+    private static readonly int[] MaleFrameRows = { 14, 24, 12, 20 };
+
+    /// <summary>True when the (1-based) customer number is the first arrival of a time frame.</summary>
+    private static bool IsFrameStart(CounterType counter, int id)
+    {
+        int row = 0;
+        foreach (var n in counter == CounterType.FemaleCounter ? FemaleFrameRows : MaleFrameRows)
+        {
+            if (id - 1 == row) return true;
+            row += n;
+        }
+        return false;
+    }
 
     private static readonly (string A, string S, string E)[] FemaleRaw =
     {
@@ -200,7 +217,7 @@ public class ZellburyDataService
         counter == CounterType.FemaleCounter ? "Female Counter (Women's Section)" : "Male Counter (Men's Section)";
 
     /// <summary>Recorded customers (times in minutes since midnight). InterArrivalTime is the gap to the previous
-    /// arrival INSIDE the same window; the first customer of a window has InterArrivalTime = 0 (not a real gap).</summary>
+    /// arrival in the same time frame; the first customer of every time frame has InterArrivalTime = 0 (teacher convention).</summary>
     public List<Customer> GetRecordedCustomers(CounterType counter, int? hour = null)
     {
         var raw = RawFor(counter);
@@ -210,7 +227,7 @@ public class ZellburyDataService
         {
             double a = Parse(raw[i].A), s = Parse(raw[i].S), e = Parse(raw[i].E);
             if (hour is not null && (int)(a / 60) != hour) continue;
-            double gap = (!double.IsNaN(prev) && a - prev <= SessionBreakMinutes) ? a - prev : 0;
+            double gap = (IsFrameStart(counter, i + 1) || double.IsNaN(prev)) ? 0 : a - prev;
             list.Add(new Customer
             {
                 Id = i + 1, ArrivalTime = a, InterArrivalTime = gap, ServiceStartTime = s,
@@ -222,18 +239,9 @@ public class ZellburyDataService
         return list;
     }
 
-    /// <summary>True when a recorded customer is the first one of a sample window (so it has no gap).</summary>
-    private static bool IsWindowStart(IReadOnlyList<Customer> rows, int i) =>
-        i == 0 || rows[i].ArrivalTime - rows[i - 1].ArrivalTime > SessionBreakMinutes;
-
-    public List<double> GetInterArrivalTimes(CounterType counter, int? hour = null)
-    {
-        var rows = GetRecordedCustomers(counter, hour);
-        var gaps = new List<double>();
-        for (int i = 0; i < rows.Count; i++)
-            if (!IsWindowStart(rows, i)) gaps.Add(rows[i].InterArrivalTime);
-        return gaps;
-    }
+    /// <summary>All inter-arrival times (teacher convention): one per customer, 0 for the first arrival of each time frame.</summary>
+    public List<double> GetInterArrivalTimes(CounterType counter, int? hour = null) =>
+        GetRecordedCustomers(counter, hour).Select(r => r.InterArrivalTime).ToList();
 
     /// <summary>All estimates (lambda, mu, Ca2, Cs2 and the sorted samples) from every row of the counter / hour block.</summary>
     public CounterEstimate GetEstimate(CounterType counter, int? hour = null)
@@ -250,14 +258,14 @@ public class ZellburyDataService
             gaps.OrderBy(x => x).ToList(), svc.OrderBy(x => x).ToList());
     }
 
-    /// <summary>Total observed time: for every sample window, last exit minus first arrival, summed.</summary>
+    /// <summary>Total observed time: for every time frame, last exit minus first arrival, summed.</summary>
     public double GetObservedTime(CounterType counter, int? hour = null)
     {
         var rows = GetRecordedCustomers(counter, hour);
         double total = 0, start = 0, end = 0;
         for (int i = 0; i < rows.Count; i++)
         {
-            if (IsWindowStart(rows, i))
+            if (IsFrameStart(counter, rows[i].Id))
             {
                 total += end - start;
                 start = rows[i].ArrivalTime; end = rows[i].ServiceEndTime;

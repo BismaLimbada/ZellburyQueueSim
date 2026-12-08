@@ -22,7 +22,7 @@
     <a class="link-card" href="/simulator">
         <h3>Simulator</h3>
         <p>Pick a counter, model, number of servers and FIFO or preemptive priority. Parameters come from the data;
-        customers are generated until utilization reaches 1. Gantt chart and graphs included.</p>
+        one customer is generated for each row of the cumulative Poisson table. Gantt chart and graphs included.</p>
     </a>
 </div>
 
@@ -61,7 +61,7 @@
             </tbody>
         </table>
     </div>
-    <p class="hint">Inter-arrival gaps are taken inside a sample window only (11:00-12:00, 13:00-14:00, 15:30-17:20); the first arrival of each window has no gap.
+    <p class="hint">The data has four time frames (11:00-12:00, 13:00-14:00, 15:30-16:20, 16:20-17:20). Following the teacher's convention, the first arrival of each frame has inter-arrival time 0 and is counted, so every customer has an inter-arrival time (n = 80 female, 70 male) and no gap is measured between frames.
        Highlighted rows are flagged by the data checks below.</p>
 </section>
 

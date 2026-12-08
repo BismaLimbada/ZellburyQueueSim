@@ -6,9 +6,10 @@
 
 <div class="page-head">
     <h1>Simulator</h1>
-    <p>Choose a counter, a model, the number of servers and the queue discipline, check λ and μ, set the run length, then press Run.
-       The simulator generates the customers by itself: for every minute of the run it looks up the number of arrivals in a cumulative
-       Poisson table (built up to CP = 0.99999) with one 5-digit random number, then serves everyone. The number of customers is random.</p>
+    <p>Choose a counter, a model, the number of servers and the queue discipline, check λ and μ, then press Run.
+       The simulator generates customers using a lookup-table method: it builds a cumulative Poisson table
+       (mean inter-arrival = 1/λ) while the cumulative probability is less than 1.0, then generates one customer per row
+       by looking up the inter-arrival time with a random number. No run length is needed.</p>
 </div>
 
 <section class="panel">
@@ -25,8 +26,6 @@
                 <input type="number" min="0.01" max="50" step="any" data-positive @bind="lambdaIn" @bind:event="oninput" @bind:culture="Inv" /></label>
             <label class="field"><span>Service rate μ <em>per min, per server</em></span>
                 <input type="number" min="0.0001" step="any" data-positive @bind="muIn" @bind:event="oninput" @bind:culture="Inv" /></label>
-            <label class="field"><span>Run length <em>minutes</em></span>
-                <input type="number" min="1" max="600" step="1" data-positive @bind="horizonIn" @bind:event="oninput" /></label>
         </div>
         <div class="field-group">
             <div class="group-label">Model</div>
@@ -38,7 +37,7 @@
                 </select></label>
             <label class="field"><span>Servers c</span>
                 <select @bind="servers">
-                    @for (int i = 1; i <= 10; i++) { <option value="@i">@i</option> }
+                    @for (int i = 1; i <= 3; i++) { <option value="@i">@i</option> }
                 </select></label>
         </div>
         <div class="field-group">
@@ -61,7 +60,7 @@
     }
     @if (!InputsValid)
     {
-        <p class="rho-line"><span class="tag tag-bad">λ must be between 0.01 and 50, μ must be positive and the run length must be a whole number from 1 to 600 minutes; negative values are not allowed.</span></p>
+        <p class="rho-line"><span class="tag tag-bad">λ must be between 0.01 and 50 and μ must be positive; negative values are not allowed.</span></p>
     }
     <div class="btn-row">
         <button class="btn-run" disabled="@(!InputsValid)" @onclick="RunSim">Run</button>
@@ -76,20 +75,20 @@
     <p class="hint" style="margin-top:16px">
         <strong>Random numbers:</strong> Linear Congruential Generator x<sub>i</sub> = (a·x<sub>i−1</sub> + b) mod m with fixed
         m = 2³¹ = @LcgRandom.M, a = @LcgRandom.A, b = @LcgRandom.B; U = (x + 0.5)/m. Every run creates a new generator with an automatic starting value (not shown or exported),
-        so repeated runs with the same settings give different results. The 5-digit random number is ⌊U·100000⌋.
+        so repeated runs with the same settings give different results.
         <strong>M</strong> variates: X = −ln(U)/rate. <strong>G</strong> variates: empirical inverse transform with linear interpolation,
         X = x<sub>i−1</sub> + a<sub>i</sub>(R − (i−1)/n), a<sub>i</sub> = (x<sub>i</sub> − x<sub>i−1</sub>)/(1/n), on the sorted data of the counter.
     </p>
     <p class="hint">
-        <strong>Arrivals (class method, M/M and M/G):</strong> build the cumulative Poisson table P(x) = e<sup>−m</sup>m<sup>x</sup>/x!, CP = ΣP, with mean m = λ
-        (arrivals per minute), for x = 0, 1, 2, … until CP reaches 0.99999. The “cumulative lookup” column is 0.00000 in the first row and the previous CP + 0.00001
-        in every later row, so row x owns the 5-digit random numbers from its lookup value to its CP. For each minute of the run one 5-digit random number is drawn and
-        x is read from the table; each of the x customers arrives at a uniformly random point inside that minute (so the arrivals form a true Poisson process). The first arrival is random too, and the number of customers is random and not typed in.
-        If nobody arrives within the run length, minutes are drawn until somebody does.
-        With <strong>G/G</strong> the table is shown for reference only: the gaps are drawn from the counter's data, rescaled to 1/λ, and added up until the run length is reached; the first gap is the time of the first arrival.
-        Service times are exponential at μ with <strong>M</strong> and drawn from the counter's data, rescaled to μ, with <strong>G</strong>. <strong>Priority:</strong> the field data has no priorities, so each customer gets
-        class 1, 2 or 3 from the same LCG with probabilities 0.3 / 0.4 / 0.3 (assumption). Lower number = higher priority; a running
-        customer is interrupted only by a strictly higher priority arrival and resumes later (preemptive-resume).
+        <strong>Arrivals (lookup-table method, M/M and M/G):</strong> build the cumulative Poisson table P(x) = e<sup>-m</sup>m<sup>x</sup>/x!, CP = ΣP, with mean m = 1/λ
+        (mean inter-arrival time in minutes), for x = 0, 1, 2, ... while the cumulative probability is less than 1.0 (until CP reaches ~0.99999).
+        The "cumulative lookup" column is 0.00000 in the first row and the previous CP + 0.00001 in every later row.
+        Generate one customer per table row (no run length): customer 1 has inter-arrival 0 and arrival 0; for each next customer draw RAND() and look up the
+        inter-arrival minutes from the table (approximate-match lookup), then arrival = previous arrival + inter-arrival.
+        With <strong>G/G</strong> the gaps are drawn from the counter's empirical data (rescaled to 1/λ) for the same number of customers.
+        Service times are exponential (X = ROUND(-ln(U)/μ, 0)) with <strong>M</strong> and drawn from the counter's data, rescaled to 1/μ and rounded, with <strong>G</strong> (both rounded to whole minutes).
+        <strong>Priority:</strong> the field data has no priorities, so each customer gets class 1, 2 or 3 from the same LCG with probabilities 0.3 / 0.4 / 0.3 (assumption).
+        Lower number = higher priority; a running customer is interrupted only by a strictly higher priority arrival and resumes later (preemptive-resume).
     </p>
 </section>
 
@@ -104,7 +103,7 @@
             <div class="ticker-item"><div class="ticker-value">@F(res.AverageQueueLength, 2)</div><div class="ticker-label">Avg. queue length<br />(time-weighted, max @res.MaximumQueueLength)</div></div>
             <div class="ticker-item"><div class="ticker-value">@F(res.AverageTimeInSystem, 2)<small>min</small></div><div class="ticker-label">Avg. total time in system<br />(arrival to departure)</div></div>
         </div>
-        <p class="hint">@res.Customers.Count customers were generated and all were served; the simulation ended at @F(res.SimulationEndTime, 1) min (run length @res.HorizonMinutes min, then the queue drained). Avg. response time (first start − arrival) = @F(res.AverageResponseTime, 2) min.</p>
+        <p class="hint">@res.Customers.Count customers were generated (one per Poisson table row, while CP &lt; 1.0) and all were served; the simulation ended at @F(res.SimulationEndTime, 1) min. Avg. response time (first start - arrival) = @F(res.AverageResponseTime, 2) min.</p>
     </section>
 
     @if (rep is not null)
@@ -131,18 +130,17 @@
     @if (!run.ModelName.StartsWith("G/G"))
     {
     <section class="panel">
-        <h2>Arrivals per minute: cumulative Poisson table</h2>
-        <p class="hint">Stopped building the table because: @res.StoppedBy. Poisson mean m = λ = @F(res.PoissonMean, 4) per min. For every minute of the run one 5-digit random number is looked up here to get the number of arrivals x in that minute.</p>
-        <div class="split">
+        <h2>Inter-arrival: cumulative Poisson table (lookup)</h2>
+        <p class="hint">@res.StoppedBy</p>
+        <div>
             <div class="table-scroll table-scroll-auto"><table class="table">
-                <thead><tr><th>x (arrivals per min)</th><th>P(x)</th><th>CP</th><th>Cumulative lookup</th></tr></thead>
+                <thead><tr><th>x (inter-arrival min)</th><th>P(x)</th><th>CP</th><th>Cumulative lookup</th></tr></thead>
                 <tbody>
                 @foreach (var t in res.CpTrace)
                 {
                     <tr><td>@t.X</td><td>@F(t.Pmf, 5)</td><td>@F(t.Cp, 5)</td><td>@F(t.Lookup, 5)</td></tr>
                 }
                 </tbody></table></div>
-            <div class="chart-box" style="height:240px"><canvas id="utilTraceChart"></canvas></div>
         </div>
     </section>
     }
@@ -193,7 +191,9 @@
         <p class="hint">Turnaround = End − Arrival; Wait = Turnaround − Service; Response = First start − Arrival.</p>
     </section>
 
-    <div class="split">
+    <div class="@(run.Preemptive ? "split" : "")">
+        @if (run.Preemptive)
+        {
         <section class="panel">
             <h2>Priority-wise averages</h2>
             <div class="table-scroll table-scroll-auto">
@@ -207,8 +207,8 @@
                     </tbody>
                 </table>
             </div>
-            @if (!run.Preemptive) { <p class="hint">FIFO ignores priority; the classes are shown only so both disciplines can be compared.</p> }
         </section>
+        }
         <section class="panel">
             <h2>Server utilization</h2>
             <div class="table-scroll table-scroll-auto">
@@ -241,7 +241,7 @@
                 </tbody>
             </table>
         </div>
-        <p class="hint">Theory describes a long-run steady state; a recorded hour (or a run that stops when utilization reaches 1) is short and starts empty,
+        <p class="hint">Theory describes a long-run steady state; a recorded hour (or a single run of only a few customers) is short and starts empty,
            so the numbers need not agree. The observed column is the real counter, which had one cashier; the theoretical and simulated columns use the c and discipline chosen above.
            With preemption the average wait over all customers is similar to FIFO; priority only redistributes it between classes (see the priority-wise table).</p>
     </section>
@@ -253,7 +253,7 @@
             <div><h3>Turnaround time per customer</h3><div class="chart-box" style="height:260px"><canvas id="taChart"></canvas></div></div>
         </div>
         <div class="split" style="margin-top:24px">
-            <div><h3>Arrival time and inter-arrival time</h3><div class="chart-box" style="height:260px"><canvas id="arrChart"></canvas></div></div>
+            <div><h3>Arrivals and inter-arrival time vs time</h3><div class="chart-box" style="height:260px"><canvas id="arrChart"></canvas></div></div>
             <div><h3>Queue length over time</h3><div class="chart-box" style="height:260px"><canvas id="queueChart"></canvas></div></div>
         </div>
     </section>
@@ -271,8 +271,7 @@
     private string discipline = "fifo";
     private bool preemptive => discipline == "prio";
     private double lambdaIn, muIn;
-    private int horizonIn = 60;
-    private bool InputsValid => lambdaIn >= 0.01 && lambdaIn <= 50 && muIn > 0 && horizonIn >= 1 && horizonIn <= 600;
+    private bool InputsValid => lambdaIn >= 0.01 && lambdaIn <= 50 && muIn > 0;
 
     private RunOutput? run;
     private ReplicationSummary? rep;
@@ -302,7 +301,7 @@
     private void RunSim()
     {
         if (!InputsValid) return;
-        run = Sim.Run(counter, model, servers, preemptive, lambdaIn, muIn, horizonIn);
+        run = Sim.Run(counter, model, servers, preemptive, lambdaIn, muIn);
         rep = null;
         chartsPending = true;
     }
@@ -310,7 +309,7 @@
     private void RunReps()
     {
         if (!InputsValid || !RepsValid) return;
-        rep = Sim.RunReplications(counter, model, servers, preemptive, lambdaIn, muIn, horizonIn, repsIn);
+        rep = Sim.RunReplications(counter, model, servers, preemptive, lambdaIn, muIn, repsIn);
         run = rep.Last;
         chartsPending = true;
     }
@@ -320,32 +319,44 @@
         if (!chartsPending || run is null) return;
         chartsPending = false;
         var r = run.Result;
-        var ids = r.Customers.Select(c => "P" + c.Id).ToArray();
+        var cust = Sample(r.Customers, 150);
+        var ids = cust.Select(c => "P" + c.Id).ToArray();
 
-        if (!run.ModelName.StartsWith("G/G"))
-        await JS.InvokeVoidAsync("zellburyCharts.renderLineChart", "utilTraceChart",
-            r.CpTrace.Select(t => t.X.ToString()).ToArray(),
-            new object[] {
-                new { label = "cumulative probability CP", data = r.CpTrace.Select(t => Math.Round(t.Cp, 5)).ToArray(), color = "#2f5fd6" },
-                new { label = "target " + SimulationService.CpTarget.ToString("0.#####", Inv), data = r.CpTrace.Select(_ => SimulationService.CpTarget).ToArray(), color = "#c23a3a", dashed = true } },
-            "Cumulative probability", "x (arrivals per minute)", false);
-
-        var segs = r.Customers.SelectMany(c => c.Segments.Select(s => new double[] { s.Server, s.Start, s.End, c.Id, c.Priority })).ToArray();
-        var waits = r.Customers.Select(c => new double[] { c.Segments.Count > 0 ? c.Segments[0].Server : 1, c.ArrivalTime, c.ServiceStartTime, c.Id }).ToArray();
+        // Gantt: limit to first 120 customers to keep rendering responsive.
+        var ganttCust = r.Customers.Count > 120 ? r.Customers.Take(120).ToList() : r.Customers;
+        var segs = ganttCust.SelectMany(c => c.Segments.Select(s => new double[] { s.Server, s.Start, s.End, c.Id, c.Priority })).ToArray();
+        var waits = ganttCust.Select(c => new double[] { c.Segments.Count > 0 ? c.Segments[0].Server : 1, c.ArrivalTime, c.ServiceStartTime, c.Id }).ToArray();
+        var endTime = ganttCust.Count < r.Customers.Count && ganttCust.Any()
+            ? Math.Ceiling(ganttCust.Max(c => c.Segments.Count > 0 ? c.Segments.Max(s => s.End) : c.ArrivalTime))
+            : Math.Ceiling(r.SimulationEndTime);
+        if (endTime < 1) endTime = 1;
         await JS.InvokeVoidAsync("zellburyCharts.renderServerGantt", "ganttHost", r.Servers,
-            Math.Ceiling(r.SimulationEndTime), segs, waits, r.Preemptive);
+            endTime, segs, waits, r.Preemptive);
 
         await JS.InvokeVoidAsync("zellburyCharts.renderBarChart", "waitChart", ids,
-            r.Customers.Select(c => Math.Round(c.WaitingTime, 3)).ToArray(), "Wait (min)", "Minutes", "Customer", "#d9822b");
+            cust.Select(c => Math.Round(c.WaitingTime, 3)).ToArray(), "Wait (min)", "Minutes", "Customer", "#d9822b");
         await JS.InvokeVoidAsync("zellburyCharts.renderBarChart", "taChart", ids,
-            r.Customers.Select(c => Math.Round(c.TurnaroundTime, 3)).ToArray(), "Turnaround (min)", "Minutes", "Customer", "#2f5fd6");
-        await JS.InvokeVoidAsync("zellburyCharts.renderDualAxis", "arrChart", ids,
-            r.Customers.Select(c => Math.Round(c.ArrivalTime, 3)).ToArray(),
-            r.Customers.Select(c => Math.Round(c.InterArrivalTime, 3)).ToArray(),
-            "Arrival time (min)", "Inter-arrival time (min)", "Customer");
+            cust.Select(c => Math.Round(c.TurnaroundTime, 3)).ToArray(), "Turnaround (min)", "Minutes", "Customer", "#2f5fd6");
+        var arrivals = r.Customers.OrderBy(c => c.ArrivalTime).ToList();
+        var arrS = Sample(arrivals, 150);
+        await JS.InvokeVoidAsync("zellburyCharts.renderArrivalsVsTime", "arrChart",
+            arrS.Select(c => Math.Round(c.ArrivalTime, 3)).ToArray(),
+            arrS.Select(c => arrivals.IndexOf(c) + 1).ToArray(),
+            arrS.Select(c => Math.Round(c.InterArrivalTime, 3)).ToArray());
+        var q = Sample(r.QueueLengthTrace, 400);
         await JS.InvokeVoidAsync("zellburyCharts.renderLineChart", "queueChart",
-            r.QueueLengthTrace.Select(q => q.Time.ToString("F1", Inv)).ToArray(),
-            new object[] { new { label = "Customers waiting", data = r.QueueLengthTrace.Select(q => q.QueueLength).ToArray(), color = "#2f5fd6" } },
+            q.Select(p => p.Time.ToString("F1", Inv)).ToArray(),
+            new object[] { new { label = "Customers waiting", data = q.Select(p => p.QueueLength).ToArray(), color = "#2f5fd6" } },
             "Queue length", "Simulation time (min)", true);
+    }
+
+    private static List<T> Sample<T>(List<T> source, int max)
+    {
+        if (source.Count <= max) return source;
+        int step = (int)Math.Ceiling(source.Count / (double)max);
+        var list = new List<T>(max + 1);
+        for (int i = 0; i < source.Count; i += step) list.Add(source[i]);
+        if (!ReferenceEquals(list[^1], source[^1])) list.Add(source[^1]);
+        return list;
     }
 }
