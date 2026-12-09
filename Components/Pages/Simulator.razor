@@ -50,11 +50,7 @@
         </div>
     </div>
 
-    <div class="rho-line">
-        ρ = λ/(c·μ) = @F(lambdaIn / (servers * Math.Max(muIn, 1e-9)), 3) &nbsp;
-        @if (model == ArrivalServiceModel.GG) { <text>Ca² = @F(est.Ca2, 3) &nbsp; Cs² = @F(est.Cs2, 3) &nbsp; (used in the theoretical column; from all @est.N rows of the counter's data)</text> }
-        else if (model == ArrivalServiceModel.MG) { <text>Cs² = @F(est.Cs2, 3) &nbsp; (used in the theoretical column; from all @est.N rows of the counter's data)</text> }
-    </div>
+    <p class="hint">The parameters actually used by a run (λ, μ, Poisson mean, mean service, customers generated) are listed under <strong>Parameters used in this simulation</strong> after you press Run. Theory (ρ, Ca², Cs², Lq, Wq ...) is on the Queueing Models calculator page.</p>
     @if (InputsValid && !RepsValid)
     {
         <p class="rho-line"><span class="tag tag-bad">The number of replications must be a whole number from 2 to 200.</span></p>
@@ -96,6 +92,39 @@
 {
     var res = run.Result;
     <section class="panel">
+        <h2>Parameters used in this simulation</h2>
+        <div class="table-scroll table-scroll-auto">
+            <table class="table">
+                <thead><tr><th>Parameter</th><th>Value</th><th>How it was used</th></tr></thead>
+                <tbody>
+                    <tr><td>Counter / data</td><td>@(counter == CounterType.FemaleCounter ? "Female" : "Male")</td><td>@(run.ModelName.StartsWith("M/M") ? "Only supplies the default λ and μ" : $"Empirical data ({est.N} rows) used for the G variates")</td></tr>
+                    <tr><td>Model, servers, discipline</td><td>@run.ModelName, c = @run.Servers, @(run.Preemptive ? "preemptive priority (resume)" : "FIFO")</td><td>@(run.Preemptive ? "Priority 1, 2, 3 assigned with probabilities 0.3 / 0.4 / 0.3" : "Customers served in arrival order by the first free server (S1 first on a tie)")</td></tr>
+                    <tr><td>λ (arrival rate)</td><td>@F(run.Lambda, 4) per min</td><td>Mean inter-arrival time = 1/λ = @F(1 / run.Lambda, 4) min</td></tr>
+                    @if (!run.ModelName.StartsWith("G/G"))
+                    {
+                        <tr><td>m (Poisson mean for the lookup table)</td><td>@F(res.PoissonMean, 4) min</td><td>CP(x) = POISSON(x, m, TRUE); table has @res.CpTrace.Count rows (last CP = @F(res.FinalCp, 5))</td></tr>
+                    }
+                    else
+                    {
+                        <tr><td>Empirical gap scale factor</td><td>@F(est.MeanGap > 0 ? (1 / run.Lambda) / est.MeanGap : 1, 4)</td><td>Data gaps (mean @F(est.MeanGap, 4) min) rescaled so their mean is 1/λ</td></tr>
+                    }
+                    <tr><td>μ (service rate per server)</td><td>@F(run.Mu, 4) per min</td><td>Mean service time = 1/μ = @F(1 / run.Mu, 4) min</td></tr>
+                    @if (run.ModelName.StartsWith("M/M"))
+                    {
+                        <tr><td>Service time formula</td><td>=ROUND(−(1/μ)·LN(RAND()), 0)</td><td>Exponential, rounded to whole minutes</td></tr>
+                    }
+                    else
+                    {
+                        <tr><td>Empirical service scale factor</td><td>@F(est.MeanService > 0 ? (1 / run.Mu) / est.MeanService : 1, 4)</td><td>Data service times (mean @F(est.MeanService, 4) min) rescaled to mean 1/μ, then rounded</td></tr>
+                    }
+                    <tr><td>Customers generated</td><td>@res.Customers.Count</td><td>One customer per Poisson table row, no run length@(rep is not null ? $"; replications: {rep.N}" : "")</td></tr>
+                    <tr><td>Random numbers</td><td>RAND() ~ U(0,1)</td><td>New generator for every run</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel">
         <h2>Performance measures — @run.ModelName, @(run.Preemptive ? "preemptive priority" : "FIFO"), @(counter == CounterType.FemaleCounter ? "Female" : "Male") counter, λ = @F(run.Lambda, 4), μ = @F(run.Mu, 4)</h2>
         <div class="ticker">
             <div class="ticker-item"><div class="ticker-value">@F(res.AverageWaitingTime, 2)<small>min</small></div><div class="ticker-label">Avg. wait time<br />(turnaround − service)</div></div>
@@ -127,23 +156,42 @@
         </section>
     }
 
-    @if (!run.ModelName.StartsWith("G/G"))
-    {
     <section class="panel">
-        <h2>Inter-arrival: cumulative Poisson table (lookup)</h2>
+        <h2>Table 1: @(run.ModelName.StartsWith("G/G") ? "Inter-arrival and service times (empirical)" : "Poisson cumulative table, inter-arrival and service times")</h2>
         <p class="hint">@res.StoppedBy</p>
-        <div>
-            <div class="table-scroll table-scroll-auto"><table class="table">
-                <thead><tr><th>x (inter-arrival min)</th><th>P(x)</th><th>CP</th><th>Cumulative lookup</th></tr></thead>
-                <tbody>
-                @foreach (var t in res.CpTrace)
+        <div class="table-scroll table-scroll-auto"><table class="table">
+            <thead><tr>
+                <th>#</th>
+                @if (!run.ModelName.StartsWith("G/G"))
                 {
-                    <tr><td>@t.X</td><td>@F(t.Pmf, 5)</td><td>@F(t.Cp, 5)</td><td>@F(t.Lookup, 5)</td></tr>
+                    <th>Cumulative Probability<br /><small class="formula">=POISSON(x, m, TRUE)</small></th>
+                    <th>Cumulative Prob. Lookup<br /><small class="formula">first row 0; then =previous CP + 0.00001</small></th>
+                    <th># of mins b/w arrivals (x)<br /><small class="formula">first row 0; then =previous x + 1</small></th>
+                    <th>Inter-arrival time<br /><small class="formula">first row 0; then =VLOOKUP(RAND(), Lookup:x, 2, TRUE)</small></th>
                 }
-                </tbody></table></div>
-        </div>
+                else
+                {
+                    <th>Inter-arrival time<br /><small class="formula">first row 0; then empirical inverse transform of RAND(), rescaled to mean 1/λ</small></th>
+                }
+                <th>Arrival time<br /><small class="formula">=previous arrival + inter-arrival</small></th>
+                <th>Service time<br /><small class="formula">@(run.ModelName.StartsWith("M/M") ? "=ROUND(-(1/μ)*LN(RAND()), 0)" : "empirical inverse transform of RAND(), rescaled to mean 1/μ, rounded")</small></th>
+            </tr></thead>
+            <tbody>
+            @for (int i = 0; i < res.Customers.Count; i++)
+            {
+                var cu = res.Customers[i];
+                <tr>
+                    <td>@(i + 1)</td>
+                    @if (!run.ModelName.StartsWith("G/G") && i < res.CpTrace.Count)
+                    {
+                        var pr = res.CpTrace[i];
+                        <td>@F(pr.Cp, 5)</td><td>@F(pr.Lookup, 5)</td><td>@pr.X</td>
+                    }
+                    <td>@F(cu.InterArrivalTime, 2)</td><td>@F(cu.ArrivalTime, 2)</td><td>@F(cu.ServiceTime, 2)</td>
+                </tr>
+            }
+            </tbody></table></div>
     </section>
-    }
 
     <section class="panel">
         <h2>Gantt chart</h2>
@@ -167,28 +215,87 @@
         </div>
     </section>
 
+        bool showFree = !run.Preemptive && run.Servers > 1;
+        var freeBefore = new List<double[]>();
+        var srvOf = new List<int>();
+        if (showFree)
+        {
+            var free = new double[run.Servers];
+            foreach (var cu in res.Customers)
+            {
+                freeBefore.Add((double[])free.Clone());
+                int sv = cu.Segments.Count > 0 ? cu.Segments[0].Server : 1;
+                srvOf.Add(sv);
+                free[sv - 1] = cu.ServiceEndTime;
+            }
+        }
     <section class="panel">
-        <h2>Customer table</h2>
+        <h2>Table 2: Queue simulation (@(run.Preemptive ? "priority" : "FIFO"))</h2>
         <div class="table-scroll">
             <table class="table">
-                <thead><tr><th>Customer</th><th>Arrival</th><th>Inter-arrival</th><th>Service</th><th>Priority</th><th>First start</th><th>End</th><th>Turnaround</th><th>Wait</th><th>Response</th></tr></thead>
+                <thead><tr>
+                    <th>Customer</th>
+                    <th>Arrival Time<br /><small class="formula">=Arrival time (Table 1)</small></th>
+                    <th>Service Time<br /><small class="formula">=Service time (Table 1)</small></th>
+                    @if (run.Preemptive) { <th>Priority<br /><small class="formula">1/2/3 with P = 0.3/0.4/0.3</small></th> }
+                    @if (showFree)
+                    {
+                        for (int s = 1; s <= run.Servers; s++) { <th>S@(s) free<br /><small class="formula">previous End if that customer used S@(s), else previous S@(s) free</small></th> }
+                        <th>Server<br /><small class="formula">=server with smallest free time (S1 on tie)</small></th>
+                    }
+                    <th>Start Time<br /><small class="formula">@(run.Preemptive ? "first time on a server" : run.Servers > 1 ? "=MAX(Arrival, MIN(S free times))" : "=MAX(Arrival, previous End)")</small></th>
+                    <th>End Time<br /><small class="formula">@(run.Preemptive ? "time service completes" : "=Start + Service")</small></th>
+                    <th>Turn Around Time<br /><small class="formula">=End − Arrival</small></th>
+                    <th>Wait Time<br /><small class="formula">=Turn Around − Service</small></th>
+                    <th>Response Time<br /><small class="formula">=Start − Arrival</small></th>
+                </tr></thead>
                 <tbody>
-                @foreach (var c in res.Customers)
+                @for (int i = 0; i < res.Customers.Count; i++)
                 {
+                    var c = res.Customers[i];
                     <tr>
-                        <td>P@(c.Id)</td><td>@F(c.ArrivalTime, 2)</td><td>@F(c.InterArrivalTime, 2)</td><td>@F(c.ServiceTime, 2)</td>
-                        <td>@c.Priority</td><td>@F(c.ServiceStartTime, 2)</td><td>@F(c.ServiceEndTime, 2)</td>
+                        <td>C@(c.Id)</td><td>@F(c.ArrivalTime, 2)</td><td>@F(c.ServiceTime, 2)</td>
+                        @if (run.Preemptive) { <td>@c.Priority</td> }
+                        @if (showFree)
+                        {
+                            for (int s = 0; s < run.Servers; s++) { <td>@F(freeBefore[i][s], 2)</td> }
+                            <td>@srvOf[i]</td>
+                        }
+                        <td>@F(c.ServiceStartTime, 2)</td><td>@F(c.ServiceEndTime, 2)</td>
                         <td>@F(c.TurnaroundTime, 2)</td><td>@F(c.WaitingTime, 2)</td><td>@F(c.ResponseTime, 2)</td>
                     </tr>
                 }
-                    <tr><td><strong>Average</strong></td><td></td><td>@F(res.AverageInterArrival, 3)</td><td>@F(res.AverageServiceTime, 3)</td><td></td><td></td><td></td>
-                        <td>@F(res.AverageTimeInSystem, 3)</td><td>@F(res.AverageWaitingTime, 3)</td><td>@F(res.AverageResponseTime, 3)</td></tr>
-                    <tr><td><strong>Sum</strong></td><td></td><td>@F(res.Customers.Sum(c => c.InterArrivalTime), 2)</td><td>@F(res.Customers.Sum(c => c.ServiceTime), 2)</td><td></td><td></td><td></td>
+                    @{ int lead = 1 + (run.Preemptive ? 1 : 0) + (showFree ? run.Servers + 1 : 0); int nC = res.Customers.Count; }
+                    <tr><td><strong>Σ (total)</strong></td><td>@F(res.Customers.Sum(c => c.ArrivalTime), 2)</td><td>@F(res.Customers.Sum(c => c.ServiceTime), 2)</td>
+                        @for (int k = 0; k < lead - 1; k++) { <td></td> }
+                        <td>@F(res.Customers.Sum(c => c.ServiceStartTime), 2)</td><td>@F(res.Customers.Sum(c => c.ServiceEndTime), 2)</td>
                         <td>@F(res.Customers.Sum(c => c.TurnaroundTime), 2)</td><td>@F(res.Customers.Sum(c => c.WaitingTime), 2)</td><td>@F(res.Customers.Sum(c => c.ResponseTime), 2)</td></tr>
+                    <tr><td><strong>Σ / @nC (average)</strong></td><td>@F(res.Customers.Average(c => c.ArrivalTime), 3)</td><td>@F(res.AverageServiceTime, 3)</td>
+                        @for (int k = 0; k < lead - 1; k++) { <td></td> }
+                        <td>@F(res.Customers.Average(c => c.ServiceStartTime), 3)</td><td>@F(res.Customers.Average(c => c.ServiceEndTime), 3)</td>
+                        <td>@F(res.AverageTimeInSystem, 3)</td><td>@F(res.AverageWaitingTime, 3)</td><td>@F(res.AverageResponseTime, 3)</td></tr>
                 </tbody>
             </table>
         </div>
-        <p class="hint">Turnaround = End − Arrival; Wait = Turnaround − Service; Response = First start − Arrival.</p>
+    </section>
+
+    <section class="panel">
+        <h2>Performance measures (with formulas)</h2>
+        <div class="table-scroll table-scroll-auto">
+            <table class="table">
+                <thead><tr><th>Measure</th><th>Formula</th><th>Value</th></tr></thead>
+                <tbody>
+                    <tr><td>Total simulation time (mins)</td><td>=MAX(End Time column)</td><td>@F(res.SimulationEndTime, 2)</td></tr>
+                    <tr><td>Average turn around time (mins)</td><td>=Σ Turn Around / n = @F(res.Customers.Sum(c => c.TurnaroundTime), 2) / @res.Customers.Count</td><td>@F(res.AverageTimeInSystem, 3)</td></tr>
+                    <tr><td>Average wait time (mins)</td><td>=Σ Wait / n = @F(res.Customers.Sum(c => c.WaitingTime), 2) / @res.Customers.Count</td><td>@F(res.AverageWaitingTime, 3)</td></tr>
+                    <tr><td>Average response time (mins)</td><td>=Σ Response / n = @F(res.Customers.Sum(c => c.ResponseTime), 2) / @res.Customers.Count</td><td>@F(res.AverageResponseTime, 3)</td></tr>
+                    <tr><td>Average service time (mins)</td><td>=Σ Service / n = @F(res.Customers.Sum(c => c.ServiceTime), 2) / @res.Customers.Count</td><td>@F(res.AverageServiceTime, 3)</td></tr>
+                    <tr><td>Average inter-arrival time (mins)</td><td>=AVERAGE(Inter-arrival column)</td><td>@F(res.AverageInterArrival, 3)</td></tr>
+                    <tr><td>Server utilization @(res.Servers > 1 ? "(total)" : "factor")</td><td>=Σ Service time (busy time) / (c × Total simulation time) = @F(res.BusyTimePerServer.Sum(), 2) / (@res.Servers × @F(res.SimulationEndTime, 2))</td><td>@F(res.ServerUtilization, 3)</td></tr>
+                    <tr><td>Average queue length Lq (customers)</td><td>=time-weighted area under queue length / Total simulation time</td><td>@F(res.AverageQueueLength, 3)</td></tr>
+                </tbody>
+            </table>
+        </div>
     </section>
 
     <div class="@(run.Preemptive ? "split" : "")">

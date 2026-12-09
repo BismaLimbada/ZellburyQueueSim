@@ -93,6 +93,21 @@
                 <div class="ticker-item"><div class="ticker-value">@Fmt(r.Ca2, 4)</div><div class="ticker-label">Ca²</div></div>
                 <div class="ticker-item"><div class="ticker-value">@Fmt(r.Cs2, 4)</div><div class="ticker-label">Cs²</div></div>
             </div>
+            <h3>Step-by-step calculation (@ModelName)</h3>
+            <p class="hint">Each row substitutes your inputs into the formula, so the performance measures can be checked by hand.</p>
+            <div class="table-scroll table-scroll-auto">
+                <table class="table">
+                    <thead><tr><th>Step</th><th>Quantity</th><th>Formula</th><th>Substitution</th><th>Value</th></tr></thead>
+                    <tbody>
+                    @{ int stepNo = 0; }
+                    @foreach (var st in Steps())
+                    {
+                        stepNo++;
+                        <tr><td>@stepNo</td><td>@st.Name</td><td>@st.Formula</td><td>@st.Sub</td><td><strong>@st.Value</strong></td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
         }
     }
 </section>
@@ -162,6 +177,86 @@
         bool sameArr = arr == arrival || (arr == "G" && arrival == "G");
         bool sameSvc = svc is null || svc == service;
         return sameC && sameArr && sameSvc ? "row-flag" : "";
+    }
+
+    private record Step(string Name, string Formula, string Sub, string Value);
+
+    /// <summary>Hand-calculation steps for the selected model (same formulas as the Queueing classes).</summary>
+    private List<Step> Steps()
+    {
+        var L = new List<Step>();
+        if (r is null || !r.IsStable) return L;
+        int c = servers;
+        double a = lambda / mu, rho = r.Rho;
+        string f4(double v) => Fmt(v, 4);
+        L.Add(new("Arrival rate λ", "given", $"λ = {f4(lambda)}", f4(lambda)));
+        L.Add(new("Service rate μ", "given", $"μ = {f4(mu)}", f4(mu)));
+        L.Add(new("Offered load a", "a = λ / μ", $"{f4(lambda)} / {f4(mu)}", f4(a)));
+        L.Add(new("Utilization ρ", "ρ = λ / (c·μ)", $"{f4(lambda)} / ({c} × {f4(mu)})", f4(rho)));
+        L.Add(new("Idle fraction", "1 − ρ", $"1 − {f4(rho)}", f4(1 - rho)));
+        if (arrival == "G")
+            L.Add(new("Ca² (arrival variability)", "Ca² = Var(inter-arrival)·λ²", $"{f4(varArrival)} × {f4(lambda)}²", f4(Ca2)));
+        if (service == "G")
+            L.Add(new("Cs² (service variability)", "Cs² = σs²·μ²", $"{f4(varService)} × {f4(mu)}²", f4(Cs2)));
+
+        double lqMMc = 0;
+        if (c > 1)
+        {
+            double sum = 0, term = 1;
+            for (int n = 0; n < c; n++) { sum += term; term *= a / (n + 1); }
+            double acf = term;                       // a^c / c!
+            double tail = acf / (1 - rho);
+            double p0 = 1 / (sum + tail);
+            lqMMc = p0 * acf * rho / ((1 - rho) * (1 - rho));
+            L.Add(new("Σ aⁿ/n!  (n = 0 … c−1)", "Σ aⁿ / n!", $"n = 0 … {c - 1} with a = {f4(a)}", f4(sum)));
+            L.Add(new("aᶜ / c!", "aᶜ / c!", $"{f4(a)}^{c} / {c}!", f4(acf)));
+            L.Add(new("Tail term", "aᶜ / (c!(1 − ρ))", $"{f4(acf)} / (1 − {f4(rho)})", f4(tail)));
+            L.Add(new("P0", "1 / [Σ aⁿ/n! + aᶜ/(c!(1 − ρ))]", $"1 / ({f4(sum)} + {f4(tail)})", f4(p0)));
+            L.Add(new("P(wait)", "P0 · aᶜ / (c!(1 − ρ))", $"{f4(p0)} × {f4(tail)}", f4(p0 * tail)));
+            L.Add(new("Lq of M/M/" + c, "P0·aᶜ·ρ / (c!(1 − ρ)²)", $"{f4(p0)} × {f4(acf)} × {f4(rho)} / (1 − {f4(rho)})²", f4(lqMMc)));
+        }
+        else
+        {
+            L.Add(new("P0", "1 − ρ", $"1 − {f4(rho)}", f4(1 - rho)));
+            L.Add(new("P(wait)", "ρ", $"ρ", f4(rho)));
+        }
+
+        if (arrival == "M" && service == "M")
+        {
+            if (c == 1) L.Add(new("Lq", "ρ² / (1 − ρ)", $"{f4(rho)}² / (1 − {f4(rho)})", f4(r.Lq)));
+        }
+        else if (arrival == "M")   // M/G
+        {
+            if (c == 1)
+                L.Add(new("Lq (Pollaczek-Khinchine)", "(λ²σs² + ρ²) / (2(1 − ρ))", $"({f4(lambda)}² × {f4(varService)} + {f4(rho)}²) / (2 × (1 − {f4(rho)}))", f4(r.Lq)));
+            else
+            {
+                L.Add(new("Variability factor", "(1 + Cs²) / 2", $"(1 + {f4(Cs2)}) / 2", f4((1 + Cs2) / 2)));
+                L.Add(new("Lq", "Lq(M/M/c) × (1 + Cs²)/2", $"{f4(lqMMc)} × {f4((1 + Cs2) / 2)}", f4(r.Lq)));
+            }
+        }
+        else                        // G/G
+        {
+            double cs2 = service == "G" ? Cs2 : 1;
+            if (c == 1)
+            {
+                double rho2 = rho * rho;
+                double n1 = rho2 * (1 + cs2), n2 = Ca2 + rho2 * cs2, d1 = 2 * (1 - rho) * (1 + rho2 * cs2);
+                L.Add(new("Numerator part 1", "ρ²(1 + Cs²)", $"{f4(rho)}² × (1 + {f4(cs2)})", f4(n1)));
+                L.Add(new("Numerator part 2", "Ca² + ρ²Cs²", $"{f4(Ca2)} + {f4(rho)}² × {f4(cs2)}", f4(n2)));
+                L.Add(new("Denominator", "2(1 − ρ)(1 + ρ²Cs²)", $"2 × (1 − {f4(rho)}) × (1 + {f4(rho)}² × {f4(cs2)})", f4(d1)));
+                L.Add(new("Lq (G/G/1)", "part 1 × part 2 / denominator", $"{f4(n1)} × {f4(n2)} / {f4(d1)}", f4(r.Lq)));
+            }
+            else
+            {
+                L.Add(new("Variability factor", "(Ca² + Cs²) / 2", $"({f4(Ca2)} + {f4(cs2)}) / 2", f4((Ca2 + cs2) / 2)));
+                L.Add(new("Lq (Whitt approximation)", "Lq(M/M/c) × (Ca² + Cs²)/2", $"{f4(lqMMc)} × {f4((Ca2 + cs2) / 2)}", f4(r.Lq)));
+            }
+        }
+        L.Add(new("Wq", "Wq = Lq / λ", $"{f4(r.Lq)} / {f4(lambda)}", f4(r.Wq)));
+        L.Add(new("W", "W = Wq + 1/μ", $"{f4(r.Wq)} + 1/{f4(mu)}", f4(r.W)));
+        L.Add(new("L", "L = λ·W", $"{f4(lambda)} × {f4(r.W)}", f4(r.L)));
+        return L;
     }
 
     private void Load(CounterType c)
