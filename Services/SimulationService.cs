@@ -35,7 +35,7 @@ public record ReplicationSummary(int N, List<ReplicationStat> Stats, RunOutput L
 ///      with mean m = 1/lambda = mean inter-arrival time (minutes). Rows are added while cumulative
 ///      probability is less than 1.0 (practically until CP >= 0.99999), as instructed.
 ///   2. The table is used as a LOOKUP table for inter-arrival time (minutes between arrivals):
-///      draw U, find the row where Lookup <= U (VLOOKUP TRUE style) and take x as the gap.
+///      draw U, find the last row where Lookup <= U (approximate-match lookup) and take x as the gap.
 ///   3. Generate one customer per table row (so no run length is typed in):
 ///      - Customer 1: inter-arrival = 0, arrival time = 0.
 ///      - Customer k>1: inter-arrival = lookup(U, table), arrival = previous arrival + inter-arrival.
@@ -43,8 +43,8 @@ public record ReplicationSummary(int N, List<ReplicationStat> Stats, RunOutput L
 ///      minutes. For G service the empirical inverse transform is used (rescaled to 1/mu) and rounded.
 ///   5. For G/G arrivals the gaps are drawn from the empirical data (rescaled to 1/lambda) instead of the
 ///      Poisson lookup; the same number of customers (table row count) is generated so there is no run length.
-/// All U values come from the course LCG (x_{i} = (a*x_{i-1}+b) mod m, U=(x+0.5)/m).
-/// Every run creates a new generator with an automatic seed that is never displayed or exported.
+/// All U values come from the simple random function (System.Random).
+/// Every run creates a new generator, so repeated runs give different results.
 /// </summary>
 public class SimulationService
 {
@@ -69,7 +69,7 @@ public class SimulationService
     public SimulationService(ZellburyDataService data) => _data = data;
 
     /// <summary>
-    /// Independent replications: the same configuration run n times, each with its own automatic seed (so each is a different random run).
+    /// Independent replications: the same configuration run n times, each with fresh random numbers (so each is a different random run).
     /// For every KPI the mean over the n runs is reported with a 95% confidence interval t(0.975, n-1) x s / sqrt(n).
     /// Every replication is also recorded in the run history.
     /// </summary>
@@ -97,7 +97,7 @@ public class SimulationService
         return new ReplicationSummary(n, stats, outs[^1]);
     }
 
-    // Priority classes (the field data has none): P(1)=0.3, P(2)=0.4, P(3)=0.3, drawn from the same LCG.
+    // Priority classes (the field data has none): P(1)=0.3, P(2)=0.4, P(3)=0.3, drawn from the same random function.
     public static readonly double[] PriorityCumulative = { 0.3, 0.7, 1.0 };
 
     /// <summary>Practical upper bound used as "cumulative probability reached 1.0" (Poisson CP approaches 1 asymptotically).</summary>
@@ -112,7 +112,7 @@ public class SimulationService
     /// with mean m = mean inter-arrival time in minutes. Rows are added while the cumulative probability is
     /// less than 1.0 (i.e. until CP reaches ~1.0; we stop at CpTarget to avoid an infinite tail).
     /// "Cumulative lookup" is 0.00000 for the first row and previous CP + 0.00001 for every later row,
-    /// so a VLOOKUP(RAND(), table, TRUE) picks row x when RAND() falls in its range.
+    /// so an approximate-match lookup of a random number U picks row x when U falls in its range.
     /// </summary>
     public static List<PoissonRow> CumulativePoissonTable(double mean)
     {
@@ -132,7 +132,7 @@ public class SimulationService
         return rows;
     }
 
-    /// <summary>VLOOKUP-style lookup (TRUE / approximate match): returns the x of the last row whose Lookup <= r.</summary>
+    /// <summary>Approximate-match lookup: returns the x of the last row whose Lookup <= r.</summary>
     public static int DrawInterarrival(IReadOnlyList<PoissonRow> table, double r)
     {
         int result = table[0].X;
@@ -154,8 +154,8 @@ public class SimulationService
         // empirical (G) variates keep the shape of the data but are rescaled to the lambda / mu that were entered
         double scaleGap = est.MeanGap > 0 ? (1 / lambda) / est.MeanGap : 1;
         double scaleSvc = est.MeanService > 0 ? (1 / mu) / est.MeanService : 1;
-        // every run gets a NEW generator with a random starting seed (the optional seed is only for the self-test)
-        var rng = seed is null ? new LcgRandom() : new LcgRandom(seed.Value);
+        // every run gets a NEW generator (the optional seed is only for the self-test)
+        var rng = seed is null ? new SimpleRandom() : new SimpleRandom((int)seed.Value);
 
         // Poisson table mean = mean inter-arrival time = 1/lambda (minutes).
         double meanInterarrival = 1.0 / lambda;

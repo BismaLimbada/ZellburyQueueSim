@@ -21,10 +21,9 @@ python3 tools/verify_course_examples.py
 
 ## How the simulator generates a run (lookup-table logic)
 
-Every press of Run creates a new random-number generator (LCG with fixed m = 2^31, a = 1103515245, b = 12345,
-U = (x + 0.5)/m) that starts from a new random seed. There is no seed box and no run-length input: the number of
-customers comes from the Poisson table. Running the same settings again gives a different result. The automatic seed
-is never displayed or exported.
+Every press of Run uses the built-in random function (System.Random) to get U between
+0 and 1. There is no seed box and no run-length input: the number of customers comes from the Poisson table. Running the
+same settings again gives a different result.
 
 **Inputs:** counter, model (M/M, M/G, G/G), servers, discipline, arrival rate lambda (0.01 - 50 per minute), service rate mu.
 
@@ -63,6 +62,9 @@ The History tab records every run of the session (download as CSV, clear). Choos
 - **Performance measures** (four cards): average wait, server utilization, average queue length, average total time in system.
 - **Graphs**: wait time per customer, turnaround time per customer, arrivals and inter-arrival time vs simulation time, queue length over time, plus the Gantt chart.
 - **Event trace table**: one row per processed event (clock, event, state change, queue length, servers busy).
-- **Replications**: "Run replications" repeats the chosen configuration n times (2 to 200, default 30), each run with its own automatic seed,
+- **Replications**: "Run replications" repeats the chosen configuration n times (2 to 200, default 30), each run with fresh random numbers,
   and reports mean, standard deviation, 95% confidence interval (mean +/- t(0.975, n-1)*s/sqrt(n)), min, max and the theoretical value.
+- **Average inter-arrival** = sum of inter-arrival times / n over all customers, including the first customer's 0. The Average row of the customer table equals its Sum row / n; the priority-wise average uses the same rule.
+- **Server utilization table**: Busy time and Utilization = busy time / total time (total row = Σ busy / (c × total time)). This is the one measure that can be compared with the theoretical ρ = λ/(cμ) and the observed utilization.
+- **Ca² / Cs² line**: shown only where the theoretical formula takes them as input: M/M none, M/G Cs² only, G/G both Ca² and Cs² (from the counter's data). For M the value 1 is built into the Erlang-C / Pollaczek-Khinchine formulas, so it is not displayed.
 - The cumulative Poisson table used for the run is listed below the performance measures.

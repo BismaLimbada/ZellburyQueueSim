@@ -52,7 +52,8 @@
 
     <div class="rho-line">
         ρ = λ/(c·μ) = @F(lambdaIn / (servers * Math.Max(muIn, 1e-9)), 3) &nbsp;
-        Ca² = @F(ShownCa2, 3) &nbsp; Cs² = @F(ShownCs2, 3) &nbsp; (M: exactly 1; G: from all @est.N rows of the counter's data)
+        @if (model == ArrivalServiceModel.GG) { <text>Ca² = @F(est.Ca2, 3) &nbsp; Cs² = @F(est.Cs2, 3) &nbsp; (used in the theoretical column; from all @est.N rows of the counter's data)</text> }
+        else if (model == ArrivalServiceModel.MG) { <text>Cs² = @F(est.Cs2, 3) &nbsp; (used in the theoretical column; from all @est.N rows of the counter's data)</text> }
     </div>
     @if (InputsValid && !RepsValid)
     {
@@ -73,9 +74,8 @@
     </div>
 
     <p class="hint" style="margin-top:16px">
-        <strong>Random numbers:</strong> Linear Congruential Generator x<sub>i</sub> = (a·x<sub>i−1</sub> + b) mod m with fixed
-        m = 2³¹ = @LcgRandom.M, a = @LcgRandom.A, b = @LcgRandom.B; U = (x + 0.5)/m. Every run creates a new generator with an automatic starting value (not shown or exported),
-        so repeated runs with the same settings give different results.
+        <strong>Random numbers:</strong> the built-in random function gives U between 0 and 1.
+        Every run uses fresh random numbers, so repeated runs with the same settings give different results.
         <strong>M</strong> variates: X = −ln(U)/rate. <strong>G</strong> variates: empirical inverse transform with linear interpolation,
         X = x<sub>i−1</sub> + a<sub>i</sub>(R − (i−1)/n), a<sub>i</sub> = (x<sub>i</sub> − x<sub>i−1</sub>)/(1/n), on the sorted data of the counter.
     </p>
@@ -83,11 +83,11 @@
         <strong>Arrivals (lookup-table method, M/M and M/G):</strong> build the cumulative Poisson table P(x) = e<sup>-m</sup>m<sup>x</sup>/x!, CP = ΣP, with mean m = 1/λ
         (mean inter-arrival time in minutes), for x = 0, 1, 2, ... while the cumulative probability is less than 1.0 (until CP reaches ~0.99999).
         The "cumulative lookup" column is 0.00000 in the first row and the previous CP + 0.00001 in every later row.
-        Generate one customer per table row (no run length): customer 1 has inter-arrival 0 and arrival 0; for each next customer draw RAND() and look up the
+        Generate one customer per table row (no run length): customer 1 has inter-arrival 0 and arrival 0; for each next customer draw a random number U and look up the
         inter-arrival minutes from the table (approximate-match lookup), then arrival = previous arrival + inter-arrival.
         With <strong>G/G</strong> the gaps are drawn from the counter's empirical data (rescaled to 1/λ) for the same number of customers.
         Service times are exponential (X = ROUND(-ln(U)/μ, 0)) with <strong>M</strong> and drawn from the counter's data, rescaled to 1/μ and rounded, with <strong>G</strong> (both rounded to whole minutes).
-        <strong>Priority:</strong> the field data has no priorities, so each customer gets class 1, 2 or 3 from the same LCG with probabilities 0.3 / 0.4 / 0.3 (assumption).
+        <strong>Priority:</strong> the field data has no priorities, so each customer gets class 1, 2 or 3 from the same random function with probabilities 0.3 / 0.4 / 0.3 (assumption).
         Lower number = higher priority; a running customer is interrupted only by a strictly higher priority arrival and resumes later (preemptive-resume).
     </p>
 </section>
@@ -281,9 +281,6 @@
     private bool chartsPending;
     private TheoreticalResult th => run!.Theory;
     private CounterEstimate est => Sim_Data.GetEstimate(counter, null);
-    // Variability the selected model uses: M (exponential) has Ca² = 1 / Cs² = 1 exactly, G takes it from the recorded data.
-    private double ShownCa2 => model == ArrivalServiceModel.GG ? est.Ca2 : 1.0;
-    private double ShownCs2 => model == ArrivalServiceModel.MM ? 1.0 : est.Cs2;
 
     [Inject] private ZellburyDataService Sim_Data { get; set; } = default!;
 

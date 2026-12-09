@@ -23,12 +23,13 @@ public static class SelfTest
 
     public static int Run()
     {
-        // LCG course example: m=123, a=5, b=2, x0=73  ->  121, 115, 85, 58
-        var g = new LcgRandom(123, 5, 2, 73);
-        foreach (var e in new long[] { 121, 115, 85, 58 }) Check("LCG x_i (m=123,a=5,b=2,x0=73)", g.NextInt(), e, 0);
+        // Simple random function: U strictly inside (0,1]
+        var g = new SimpleRandom(1);
+        bool uOk = true; for (int i = 0; i < 100000; i++) { double u = g.NextUniform(); if (!(u > 0 && u <= 1)) uOk = false; }
+        Check("SimpleRandom U always in (0,1]", uOk ? 1 : 0, 1, 0);
 
         // Empirical inverse transform, course example (data 2.76,1.83,0.80,1.45,1.24 ; R = 0.71)
-        Check("Empirical inverse transform R=0.71", LcgRandom.EmpiricalInverse(new[] { 0.80, 1.24, 1.45, 1.83, 2.76 }, 0.71), 1.659, 0.001);
+        Check("Empirical inverse transform R=0.71", SimpleRandom.EmpiricalInverse(new[] { 0.80, 1.24, 1.45, 1.83, 2.76 }, 0.71), 1.659, 0.001);
 
         // Calculators
         Check("M/M/1 rho=0.8 Lq", MMcModel.Compute(0.8, 1, 1).Lq, 3.2);
@@ -85,7 +86,7 @@ public static class SelfTest
             Check($"Poisson(2.8) lookup row {i + 1} = previous CP + 0.00001", pt[i].Lookup, pt[i - 1].Cp + 0.00001, 1e-9);
         Check("Poisson(2.8) stops when CP reached 1.0 (built while CP < 1.0)", pt[^1].Cp >= SimulationService.CpTarget ? 1 : 0, 1, 0);
 
-        // VLOOKUP-style interarrival draw (lookup): a random number falls in lookup range -> returns x
+        // Approximate-match interarrival draw (lookup): a random number falls in lookup range -> returns x
         // Using the 2.8 table: [0, 0.06081] -> 0, (0.06082, 0.23107] -> 1, etc.
         Check("DrawInterarrival(2.8 table, 0.0) = 0", SimulationService.DrawInterarrival(pt, 0.0), 0, 0);
         Check("DrawInterarrival(2.8 table, 0.05) = 0", SimulationService.DrawInterarrival(pt, 0.05), 0, 0);
@@ -131,7 +132,7 @@ public static class SelfTest
         Check("Different seeds give different runs", Sig(s1a) != Sig(s2) ? 1 : 0, 1, 0);
         var u1 = sim2.Run(CounterType.FemaleCounter, ArrivalServiceModel.MM, 1, false, e2.Lambda, e2.Mu);
         var u2 = sim2.Run(CounterType.FemaleCounter, ArrivalServiceModel.MM, 1, false, e2.Lambda, e2.Mu);
-        Check("Two runs without a seed differ (automatic per-run seed)", Sig(u1) != Sig(u2) ? 1 : 0, 1, 0);
+        Check("Two runs without a seed differ (each run uses fresh random numbers)", Sig(u1) != Sig(u2) ? 1 : 0, 1, 0);
         Check("Run records PoissonMean = 1/lambda (mean inter-arrival)", u1.Result.PoissonMean, 1.0 / e2.Lambda, 1e-12);
         Check("Customer count equals Poisson table row count", u1.Result.Customers.Count, u1.Result.CpTrace.Count, 0);
         Check("History records every run", sim2.History.Count, 5, 0);
@@ -179,7 +180,7 @@ public static class SelfTest
             Check("t(0.975, df=9)", StatisticsService.TCritical95(9), 2.262, 0.0005);
             Check("t(0.975, df=29)", StatisticsService.TCritical95(29), 2.045, 0.0005);
 
-            var g2 = new LcgRandom(4242); int cover = 0, trials = 2000;
+            var g2 = new SimpleRandom(4242); int cover = 0, trials = 2000;
             for (int t = 0; t < trials; t++)
             {
                 var xs = new List<double>();
@@ -223,6 +224,14 @@ public static class SelfTest
             }
             var f = dd.GetRecordedCustomers(CounterType.FemaleCounter);
             Check("Female 16:30 (first arrival of 16:20-17:20) has inter-arrival 0, not 13 min after 16:17", f.First(r => ZellburyDataService.ToClock(r.ArrivalTime) == "16:30").InterArrivalTime, 0, 0);
+        }
+
+        // ---- average inter-arrival (sum / n incl. first 0) and utilization ----
+        {
+            var ia = SimulationEngine.Run(Jobs(new double[] { 0, 3, 5, 8 }, new double[] { 4, 2, 6, 1 }, new[] { 1, 1, 1, 1 }), 2, false);
+            Check("Average inter-arrival = sum / n incl. first 0 (0+3+2+3)/4", ia.AverageInterArrival, 2.0, 1e-12);
+            var sh = SimulationEngine.Run(Jobs(new double[] { 0, 1, 2, 3, 4 }, new double[] { 5, 3, 4, 2, 6 }, new[] { 1, 1, 1, 1, 1 }), 3, false);
+            Check("Total utilization = busy / (c x total time)", sh.ServerUtilization, sh.BusyTimePerServer.Sum() / (3 * sh.SimulationEndTime), 1e-12);
         }
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");

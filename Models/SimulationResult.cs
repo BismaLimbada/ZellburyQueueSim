@@ -8,7 +8,7 @@ public record EventLogRow(int No, double Clock, string Event, string StateChange
 public record PriorityStat(int Priority, int Count, double AvgTurnaround, double AvgWait, double AvgResponse, double AvgService, double AvgInterArrival);
 
 /// <summary>One row of the cumulative Poisson table: x (inter-arrival minutes), P(x), CP (5 decimals) and the "cumulative lookup" column.
-/// A random number that falls in [Lookup, next Lookup) maps to this x via an approximate-match lookup (VLOOKUP TRUE style).</summary>
+/// A random number that falls in [Lookup, next Lookup) maps to this x via an approximate-match lookup.</summary>
 public record PoissonRow(int X, double Pmf, double Cp, double Lookup);
 
 /// <summary>Output of one run: per-customer records plus aggregates.</summary>

@@ -173,7 +173,8 @@ public static class SimulationEngine
     {
         var done = r.Customers.Where(c => c.IsCompleted).ToList();
         if (done.Count == 0) return;
-        r.AverageInterArrival = r.Customers.Skip(1).Select(c => c.InterArrivalTime).DefaultIfEmpty(0).Average();
+        // sum of inter-arrival times / n, including the first customer's 0
+        r.AverageInterArrival = r.Customers.Average(c => c.InterArrivalTime);
         r.AverageServiceTime = done.Average(c => c.ServiceTime);
         r.AverageTimeInSystem = done.Average(c => c.TurnaroundTime);
         r.AverageWaitingTime = done.Average(c => c.WaitingTime);
@@ -181,6 +182,6 @@ public static class SimulationEngine
         r.PriorityStats = done.GroupBy(c => c.Priority).OrderBy(g => g.Key).Select(g => new PriorityStat(
             g.Key, g.Count(), g.Average(c => c.TurnaroundTime), g.Average(c => c.WaitingTime),
             g.Average(c => c.ResponseTime), g.Average(c => c.ServiceTime),
-            g.Where(c => c.Id != 1).Select(c => c.InterArrivalTime).DefaultIfEmpty(0).Average())).ToList();
+            g.Average(c => c.InterArrivalTime))).ToList();
     }
 }
