@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>ZellburyQueueSim</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <UserSecretsId>zellbury-queue-sim-cs577</UserSecretsId>
   </PropertyGroup>
 

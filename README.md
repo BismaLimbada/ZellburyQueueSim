@@ -1,4 +1,4 @@
-﻿# Zellbury Queue Simulation
+# Zellbury Queue Simulation
 
 Queueing calculator and discrete-event simulator for the Zellbury checkout counters
 (CS-577 Modeling & Simulation, DCS-UOK, Group 11). Blazor Server, .NET 8.
@@ -11,6 +11,12 @@ dotnet run
 ```
 
 Open the address printed in the terminal (for example http://localhost:5000).
+
+## One-click launcher (Windows .exe)
+
+Double-click `Build_EXE.bat` once (needs the .NET 8 SDK and internet the first time). It creates the folder `Zellbury_Simulator`;
+inside it, double-clicking `ZellburyQueueSim.exe` starts the simulator and opens the browser by itself (no install needed on that PC).
+Zip the whole `Zellbury_Simulator` folder to give it to someone else. `READ_ME_FIRST.txt` is copied into it.
 
 ## Check
 
@@ -25,7 +31,7 @@ Every press of Run uses the built-in random function (System.Random) to get U be
 0 and 1. There is no seed box and no run-length input: the number of customers comes from the Poisson table. Running the
 same settings again gives a different result.
 
-**Inputs:** counter, model (M/M, M/G, G/G), servers, discipline, arrival rate lambda (0.01 - 50 per minute), service rate mu.
+**Inputs:** counter, model (M/M, M/G, G/G), servers, discipline, arrival rate lambda (0.01 - 50 per minute) and service rate mu (per minute, per server), as in the course queueing questions: rho = lambda / (c*mu). Mean inter-arrival time = 1/lambda, mean service time = 1/mu.
 
 **Cumulative Poisson table (lookup table for inter-arrival time).** Mean m = 1/lambda = mean inter-arrival time (minutes).
 P(x) = e^-m m^x / x!, CP(x) = sum P(0..x), x = 0,1,2,...
@@ -41,7 +47,7 @@ So inter-arrivals are discrete minutes from the Poisson lookup table and arrival
 **Arrivals G/G.** The same number of customers (table row count) is generated, but each inter-arrival gap is drawn from the
 counter's empirical data (inverse transform, rescaled to 1/lambda).
 
-**Service time and priority.** M: exponential service time X = ROUND(-ln(U)/mu, 0) (rounded to whole minutes). G: empirical inverse transform rescaled to 1/mu, rounded to whole minutes. Priority 1/2/3 with probabilities 0.3/0.4/0.3.
+**Service time and priority.** M: exponential service time X = ROUND(-(1/mu)*ln(U), 2), i.e. -mean*ln(U) with mean = 1/mu (rounded to 2 decimal places). G: empirical inverse transform rescaled to 1/mu, rounded to 2 decimal places. Priority 1/2/3 with probabilities 0.3/0.4/0.3.
 
 ## Data
 

@@ -39,8 +39,8 @@ public record ReplicationSummary(int N, List<ReplicationStat> Stats, RunOutput L
 ///   3. Generate one customer per table row (so no run length is typed in):
 ///      - Customer 1: inter-arrival = 0, arrival time = 0.
 ///      - Customer k>1: inter-arrival = lookup(U, table), arrival = previous arrival + inter-arrival.
-///   4. Service time is exponential: ROUND(-ln(U) * meanService, 0) = ROUND(-ln(U) / mu, 0), rounded to whole
-///      minutes. For G service the empirical inverse transform is used (rescaled to 1/mu) and rounded.
+///   4. Service time is exponential: ROUND(-meanService * ln(U), 2) = ROUND(-ln(U) / mu, 2), rounded to 2 decimal
+///      places. For G service the empirical inverse transform is used (rescaled to 1/mu) and rounded to 2 decimals.
 ///   5. For G/G arrivals the gaps are drawn from the empirical data (rescaled to 1/lambda) instead of the
 ///      Poisson lookup; the same number of customers (table row count) is generated so there is no run length.
 /// All U values come from the simple random function (System.Random).
@@ -145,6 +145,9 @@ public class SimulationService
     }
 
 
+    /// <summary>Interval number i = ceiling(R * n) (1..n) used by the empirical inverse transform.</summary>
+    public static int EmpiricalInterval(int n, double r) => Math.Min(Math.Max((int)Math.Ceiling(r * n), 1), n);
+
     public RunOutput Run(CounterType counter, ArrivalServiceModel model, int servers, bool preemptive, double lambda, double mu,
                          long? seed = null)
     {
@@ -164,10 +167,13 @@ public class SimulationService
 
         // 1. Generate arrival & service times (one per table row, no run length).
         var list = new List<Customer>();
+        var draws = new List<DrawTrace>();
         double arrivalTime = 0;
         for (int i = 0; i < n; i++)
         {
             double interarrival;
+            double? gapR = null, gapRaw = null, svcR = null, svcRaw = null;
+            int? gapI = null, svcI = null;
             if (i == 0)
             {
                 // First customer: inter-arrival 0, arrival at time 0 (first row of the table).
@@ -177,7 +183,11 @@ public class SimulationService
             else if (model == ArrivalServiceModel.GG)
             {
                 // G/G: empirical gap (rescaled to 1/lambda) instead of Poisson lookup.
-                interarrival = rng.NextEmpirical(est.SortedGaps) * scaleGap;
+                // same draw as before (one U, then the teacher's empirical inverse transform); the workings are kept for the page
+                gapR = rng.NextUniform();
+                gapI = EmpiricalInterval(est.SortedGaps.Count, gapR.Value);
+                gapRaw = SimpleRandom.EmpiricalInverse(est.SortedGaps, gapR.Value);
+                interarrival = gapRaw.Value * scaleGap;
                 arrivalTime += interarrival;
             }
             else
@@ -187,16 +197,25 @@ public class SimulationService
                 arrivalTime += interarrival;
             }
 
-            // Service time: ROUND(-mean*ln(U), 0), rounded to whole minutes.
-            double svc = model == ArrivalServiceModel.MM
-                ? Math.Round(rng.NextExponential(mu), MidpointRounding.AwayFromZero)
-                : Math.Round(rng.NextEmpirical(est.SortedService) * scaleSvc, MidpointRounding.AwayFromZero);
+            // Service time: ROUND(-mean*ln(U), 2), rounded to 2 decimal places (whole-minute rounding turned short services into 0).
+            double svc;
+            if (model == ArrivalServiceModel.MM)
+                svc = Math.Round(rng.NextExponential(mu), 2, MidpointRounding.AwayFromZero);
+            else
+            {
+                svcR = rng.NextUniform();
+                svcI = EmpiricalInterval(est.SortedService.Count, svcR.Value);
+                svcRaw = SimpleRandom.EmpiricalInverse(est.SortedService, svcR.Value);
+                svc = Math.Round(svcRaw.Value * scaleSvc, 2, MidpointRounding.AwayFromZero);
+            }
             double u = rng.NextUniform();
             int prio = u < PriorityCumulative[0] ? 1 : u < PriorityCumulative[1] ? 2 : 3;
             list.Add(new Customer { Id = i + 1, InterArrivalTime = interarrival, ArrivalTime = arrivalTime, ServiceTime = svc, Priority = prio });
+            draws.Add(new DrawTrace(i + 1, gapR, gapI, gapRaw, svcR, svcI, svcRaw));
         }
 
         var res = SimulationEngine.Run(list, servers, preemptive);
+        res.Draws = draws;
         res.CpTrace = table;
         res.FinalCp = table[^1].Cp;
         res.PoissonMean = meanInterarrival;

@@ -6,7 +6,7 @@
 
 <div class="page-head">
     <h1>Simulator</h1>
-    <p>Choose a counter, a model, the number of servers and the queue discipline, check λ and μ, then press Run.
+    <p>Choose a counter, a model, the number of servers and the queue discipline, check the arrival rate λ and the service rate μ, then press Run.
        The simulator generates customers using a lookup-table method: it builds a cumulative Poisson table
        (mean inter-arrival = 1/λ) while the cumulative probability is less than 1.0, then generates one customer per row
        by looking up the inter-arrival time with a random number. No run length is needed.</p>
@@ -59,6 +59,25 @@
     {
         <p class="rho-line"><span class="tag tag-bad">λ must be between 0.01 and 50 and μ must be positive; negative values are not allowed.</span></p>
     }
+    else
+    {
+        double rhoIn = lambdaIn / (servers * muIn);
+        <p class="rho-line">
+            ρ = λ / (c·μ) = @F(lambdaIn, 4) / (@servers × @F(muIn, 4)) = @F(rhoIn, 3). Mean inter-arrival time 1/λ = @F(1 / lambdaIn, 4) min, mean service time 1/μ = @F(1 / muIn, 4) min.
+            @if (rhoIn < 1)
+            {
+                <span class="tag tag-good">stable (ρ &lt; 1)</span>
+            }
+            else
+            {
+                <span class="tag tag-bad">ρ ≥ 1 (λ ≥ c·μ): the queue keeps growing and the steady-state theory is not defined. The simulation still runs its finite number of customers.</span>
+            }
+        </p>
+        @if (lambdaIn > 1)
+        {
+            <p class="rho-line"><span class="tag tag-warn">Inter-arrival times come from a Poisson table in whole minutes. With λ above 1 per minute (mean gap below 1 minute) most gaps are 0, so customers arrive together and the run has only a few customers.</span></p>
+        }
+    }
     <div class="btn-row">
         <button class="btn-run" disabled="@(!InputsValid)" @onclick="RunSim">Run</button>
         <label class="field" style="display:inline-flex; flex-direction:row; align-items:center; gap:8px; margin:0 0 0 14px;">
@@ -72,7 +91,7 @@
     <p class="hint" style="margin-top:16px">
         <strong>Random numbers:</strong> the built-in random function gives U between 0 and 1.
         Every run uses fresh random numbers, so repeated runs with the same settings give different results.
-        <strong>M</strong> variates: X = −ln(U)/rate. <strong>G</strong> variates: empirical inverse transform with linear interpolation,
+        <strong>M</strong> variates: X = −mean·ln(U) with mean = 1/μ (the course formula −μ·ln(R), where her μ is the mean service time). <strong>G</strong> variates: empirical inverse transform with linear interpolation,
         X = x<sub>i−1</sub> + a<sub>i</sub>(R − (i−1)/n), a<sub>i</sub> = (x<sub>i</sub> − x<sub>i−1</sub>)/(1/n), on the sorted data of the counter.
     </p>
     <p class="hint">
@@ -82,7 +101,7 @@
         Generate one customer per table row (no run length): customer 1 has inter-arrival 0 and arrival 0; for each next customer draw a random number U and look up the
         inter-arrival minutes from the table (approximate-match lookup), then arrival = previous arrival + inter-arrival.
         With <strong>G/G</strong> the gaps are drawn from the counter's empirical data (rescaled to 1/λ) for the same number of customers.
-        Service times are exponential (X = ROUND(-ln(U)/μ, 0)) with <strong>M</strong> and drawn from the counter's data, rescaled to 1/μ and rounded, with <strong>G</strong> (both rounded to whole minutes).
+        Service times are exponential (X = ROUND(−(1/μ)·ln(U), 2)) with <strong>M</strong> and drawn from the counter's data, rescaled to 1/μ and rounded, with <strong>G</strong> (both rounded to 2 decimal places).
         <strong>Priority:</strong> the field data has no priorities, so each customer gets class 1, 2 or 3 from the same random function with probabilities 0.3 / 0.4 / 0.3 (assumption).
         Lower number = higher priority; a running customer is interrupted only by a strictly higher priority arrival and resumes later (preemptive-resume).
     </p>
@@ -91,6 +110,11 @@
 @if (run is not null)
 {
     var res = run.Result;
+    bool isGG = run.ModelName.StartsWith("G/G");
+    bool isMM = run.ModelName.StartsWith("M/M");
+    var estRun = est;
+    double scaleGapShown = estRun.MeanGap > 0 ? (1 / run.Lambda) / estRun.MeanGap : 1;
+    double scaleSvcShown = estRun.MeanService > 0 ? (1 / run.Mu) / estRun.MeanService : 1;
     <section class="panel">
         <h2>Parameters used in this simulation</h2>
         <div class="table-scroll table-scroll-auto">
@@ -111,7 +135,7 @@
                     <tr><td>μ (service rate per server)</td><td>@F(run.Mu, 4) per min</td><td>Mean service time = 1/μ = @F(1 / run.Mu, 4) min</td></tr>
                     @if (run.ModelName.StartsWith("M/M"))
                     {
-                        <tr><td>Service time formula</td><td>=ROUND(−(1/μ)·LN(RAND()), 0)</td><td>Exponential, rounded to whole minutes</td></tr>
+                        <tr><td>Service time formula</td><td>=ROUND(−(1/μ)·LN(RAND()), 2)</td><td>Exponential, rounded to 2 decimal places</td></tr>
                     }
                     else
                     {
@@ -156,13 +180,65 @@
         </section>
     }
 
+    @if (!isMM)
+    {
+        var gapsSorted = estRun.SortedGaps;
+        var svcSorted = estRun.SortedService;
+        int nn = svcSorted.Count;
+        <section class="panel">
+            <h2>Sorted recorded data, probability, cumulative probability, intervals and slopes</h2>
+            <p class="hint">
+                @(isGG ? "Inter-arrival times and service times" : "Service times") come from the recorded data: each list is sorted (x(0) = 0), every value gets probability 1/n (n = @nn) and cumulative probability i/n.
+                Interval = x(i−1) &lt; x ≤ x(i) and slope a(i) = (x(i) − x(i−1)) / (1/n). To trace a customer: take its R from Table 1, find the row i where C.P(i−1) &lt; R ≤ C.P(i), then X = x(i−1) + a(i) × (R − (i−1)/n).
+                @(isGG ? $"Inter-arrival X is multiplied by {F(scaleGapShown, 4)} (so the mean gap is 1/λ). " : "")Service X is multiplied by @F(scaleSvcShown, 4) (so the mean service is 1/μ) and rounded to 2 decimal places.
+            </p>
+            <div class="table-scroll" style="max-height:420px">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th rowspan="2">i</th><th rowspan="2">Probability<br />1/n</th><th rowspan="2">C.P<br />i/n</th>
+                            @if (isGG) { <th colspan="3">Inter-arrival times</th> }
+                            <th colspan="3">Service times</th>
+                        </tr>
+                        <tr>
+                            @if (isGG) { <th>Sorted x(i)</th><th>Interval<br />x(i−1) &lt; x ≤ x(i)</th><th>Slope a(i)</th> }
+                            <th>Sorted x(i)</th><th>Interval<br />x(i−1) &lt; x ≤ x(i)</th><th>Slope a(i)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @for (int k = 1; k <= nn; k++)
+                    {
+                        double prevS = k == 1 ? 0 : svcSorted[k - 2];
+                        <tr>
+                            <td>@k</td><td>@((1.0 / nn).ToString("0.####", Inv))</td><td>@(((double)k / nn).ToString("0.####", Inv))</td>
+                            @if (isGG)
+                            {
+                                if (k <= gapsSorted.Count)
+                                {
+                                    double prevG = k == 1 ? 0 : gapsSorted[k - 2];
+                                    <td>@F(gapsSorted[k - 1], 2)</td><td>@((k == 1 ? "0" : F(prevG, 2)) + " < x ≤ " + F(gapsSorted[k - 1], 2))</td><td>@F((gapsSorted[k - 1] - prevG) * gapsSorted.Count, 2)</td>
+                                }
+                                else
+                                {
+                                    <td>—</td><td>—</td><td>—</td>
+                                }
+                            }
+                            <td>@F(svcSorted[k - 1], 2)</td><td>@((k == 1 ? "0" : F(prevS, 2)) + " < x ≤ " + F(svcSorted[k - 1], 2))</td><td>@F((svcSorted[k - 1] - prevS) * nn, 2)</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+
     <section class="panel">
-        <h2>Table 1: @(run.ModelName.StartsWith("G/G") ? "Inter-arrival and service times (empirical)" : "Poisson cumulative table, inter-arrival and service times")</h2>
+        <h2>Table 1: @(isGG ? "Inter-arrival and service times (empirical)" : isMM ? "Poisson cumulative table, inter-arrival and service times" : "Poisson cumulative table, inter-arrival times and empirical service times")</h2>
         <p class="hint">@res.StoppedBy</p>
         <div class="table-scroll table-scroll-auto"><table class="table">
             <thead><tr>
                 <th>#</th>
-                @if (!run.ModelName.StartsWith("G/G"))
+                @if (!isGG)
                 {
                     <th>Cumulative Probability<br /><small class="formula">=POISSON(x, m, TRUE)</small></th>
                     <th>Cumulative Prob. Lookup<br /><small class="formula">first row 0; then =previous CP + 0.00001</small></th>
@@ -171,23 +247,49 @@
                 }
                 else
                 {
-                    <th>Inter-arrival time<br /><small class="formula">first row 0; then empirical inverse transform of RAND(), rescaled to mean 1/λ</small></th>
+                    <th>R (inter-arrival)<br /><small class="formula">first row none; then =RAND()</small></th>
+                    <th>Row i (inter-arrival)<br /><small class="formula">C.P(i−1) &lt; R ≤ C.P(i)</small></th>
+                    <th>Inter-arrival time<br /><small class="formula">first row 0; then X = x(i−1) + a(i)(R − (i−1)/n), rescaled to mean 1/λ</small></th>
                 }
                 <th>Arrival time<br /><small class="formula">=previous arrival + inter-arrival</small></th>
-                <th>Service time<br /><small class="formula">@(run.ModelName.StartsWith("M/M") ? "=ROUND(-(1/μ)*LN(RAND()), 0)" : "empirical inverse transform of RAND(), rescaled to mean 1/μ, rounded")</small></th>
+                @if (!isMM)
+                {
+                    <th>R (service)<br /><small class="formula">=RAND()</small></th>
+                    <th>Row i (service)<br /><small class="formula">C.P(i−1) &lt; R ≤ C.P(i)</small></th>
+                }
+                <th>Service time<br /><small class="formula">@(isMM ? "=ROUND(-(1/μ)*LN(RAND()), 2)" : "=ROUND(X × scale, 2), X = x(i−1) + a(i)(R − (i−1)/n)")</small></th>
             </tr></thead>
             <tbody>
             @for (int i = 0; i < res.Customers.Count; i++)
             {
                 var cu = res.Customers[i];
+                var dr = i < res.Draws.Count ? res.Draws[i] : null;
                 <tr>
                     <td>@(i + 1)</td>
-                    @if (!run.ModelName.StartsWith("G/G") && i < res.CpTrace.Count)
+                    @if (!isGG)
                     {
-                        var pr = res.CpTrace[i];
-                        <td>@F(pr.Cp, 5)</td><td>@F(pr.Lookup, 5)</td><td>@pr.X</td>
+                        if (i < res.CpTrace.Count)
+                        {
+                            var pr = res.CpTrace[i];
+                            <td>@F(pr.Cp, 5)</td><td>@F(pr.Lookup, 5)</td><td>@pr.X</td>
+                        }
+                        else
+                        {
+                            <td>—</td><td>—</td><td>—</td>
+                        }
                     }
-                    <td>@F(cu.InterArrivalTime, 2)</td><td>@F(cu.ArrivalTime, 2)</td><td>@F(cu.ServiceTime, 2)</td>
+                    else
+                    {
+                        <td>@(dr?.GapR is double gr ? F(gr, 5) : "—")</td>
+                        <td>@(dr?.GapI is int gi ? gi.ToString() : "—")</td>
+                    }
+                    <td>@F(cu.InterArrivalTime, 2)</td><td>@F(cu.ArrivalTime, 2)</td>
+                    @if (!isMM)
+                    {
+                        <td>@(dr?.SvcR is double sr ? F(sr, 5) : "—")</td>
+                        <td>@(dr?.SvcI is int si ? si.ToString() : "—")</td>
+                    }
+                    <td>@F(cu.ServiceTime, 2)</td>
                 </tr>
             }
             </tbody></table></div>
@@ -377,8 +479,13 @@
     private int servers = 1;
     private string discipline = "fifo";
     private bool preemptive => discipline == "prio";
+    // The inputs are RATES per minute (as in the course queueing questions): rho = lambda / (c * mu).
+    // Mean inter-arrival time = 1/lambda (Poisson table mean), mean service time = 1/mu.
     private double lambdaIn, muIn;
-    private bool InputsValid => lambdaIn >= 0.01 && lambdaIn <= 50 && muIn > 0;
+    private bool InputsValid => double.IsFinite(lambdaIn) && double.IsFinite(muIn)
+                                && lambdaIn >= SimulationService.MinLambda && lambdaIn <= SimulationService.MaxLambda && muIn > 0;
+    private double LambdaRate => lambdaIn;
+    private double MuRate => muIn;
 
     private RunOutput? run;
     private ReplicationSummary? rep;
@@ -405,7 +512,7 @@
     private void RunSim()
     {
         if (!InputsValid) return;
-        run = Sim.Run(counter, model, servers, preemptive, lambdaIn, muIn);
+        run = Sim.Run(counter, model, servers, preemptive, LambdaRate, MuRate);
         rep = null;
         chartsPending = true;
     }
@@ -413,7 +520,7 @@
     private void RunReps()
     {
         if (!InputsValid || !RepsValid) return;
-        rep = Sim.RunReplications(counter, model, servers, preemptive, lambdaIn, muIn, repsIn);
+        rep = Sim.RunReplications(counter, model, servers, preemptive, LambdaRate, MuRate, repsIn);
         run = rep.Last;
         chartsPending = true;
     }

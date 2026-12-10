@@ -11,6 +11,11 @@ public record PriorityStat(int Priority, int Count, double AvgTurnaround, double
 /// A random number that falls in [Lookup, next Lookup) maps to this x via an approximate-match lookup.</summary>
 public record PoissonRow(int X, double Pmf, double Cp, double Lookup);
 
+/// <summary>Workings of the empirical inverse transform for one customer (only for the G parts of a model).
+/// R = random number, I = interval number i = ceiling(R*n), Raw = x(i-1) + a(i)*(R-(i-1)/n) before rescaling.
+/// A field is null when that quantity was not drawn empirically (for example M arrivals or the first customer).</summary>
+public record DrawTrace(int No, double? GapR, int? GapI, double? GapRaw, double? SvcR, int? SvcI, double? SvcRaw);
+
 /// <summary>Output of one run: per-customer records plus aggregates.</summary>
 public class SimulationResult
 {
@@ -43,6 +48,8 @@ public class SimulationResult
     /// <summary>Mean of the Poisson table = mean inter-arrival time (1/lambda).</summary>
     public double PoissonMean { get; set; }
     public string StoppedBy { get; set; } = "";
+    /// <summary>Per-customer workings of the empirical (G) variates, one entry per customer.</summary>
+    public List<DrawTrace> Draws { get; set; } = new();
 
     public List<PriorityStat> PriorityStats { get; set; } = new();
 

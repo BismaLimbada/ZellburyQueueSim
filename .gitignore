@@ -1,3 +1,6 @@
 # .NET build output
 bin/
 obj/
+Build_EXE.bat
+READ_ME_FIRST.txt
+Zellbury_Simulator/

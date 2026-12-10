@@ -155,13 +155,13 @@ public static class SelfTest
             Check("M/M arrival times are cumulative sums of interarrivals", cum ? 1 : 0, 1, 0);
             Check("First customer arrival is 0 ", o.Result.Customers[0].ArrivalTime, 0, 0);
 
-            // service is exponential and rounded to whole minutes 
+            // service is exponential and rounded to 2 decimal places
             double sum = 0; int n = 0, nonInt = 0;
             for (int r = 0; r < 200; r++)
                 foreach (var c in ss2.Run(CounterType.FemaleCounter, ArrivalServiceModel.MM, 1, false, e.Lambda, e.Mu, 9000 + r).Result.Customers)
-                { sum += c.ServiceTime; n++; if (Math.Abs(c.ServiceTime - Math.Round(c.ServiceTime)) > 1e-9) nonInt++; }
+                { sum += c.ServiceTime; n++; if (Math.Abs(c.ServiceTime * 100 - Math.Round(c.ServiceTime * 100)) > 1e-6) nonInt++; }
             Check("M service mean is ~1/mu (within 15%, rounding)", sum / n / (1 / e.Mu), 1.0, 0.15);
-            Check("M service is rounded to whole minutes", (double)nonInt / n == 0.0 ? 1 : 0, 1, 0);
+            Check("M service is rounded to 2 decimal places", (double)nonInt / n == 0.0 ? 1 : 0, 1, 0);
         }
 
         // event trace / t / CI / replications
@@ -232,6 +232,58 @@ public static class SelfTest
             Check("Average inter-arrival = sum / n incl. first 0 (0+3+2+3)/4", ia.AverageInterArrival, 2.0, 1e-12);
             var sh = SimulationEngine.Run(Jobs(new double[] { 0, 1, 2, 3, 4 }, new double[] { 5, 3, 4, 2, 6 }, new[] { 1, 1, 1, 1, 1 }), 3, false);
             Check("Total utilization = busy / (c x total time)", sh.ServerUtilization, sh.BusyTimePerServer.Sum() / (3 * sh.SimulationEndTime), 1e-12);
+        }
+
+        // ---- the page inputs are RATES per minute (course convention): rho = lambda / (c * mu); service rounded to 2 decimals ----
+        {
+            var d5 = new ZellburyDataService(); var s5 = new SimulationService(d5);
+
+            // matrix: every model x servers x discipline x several (lambda, mu) pairs, including the teacher's 1.45 / 9.87
+            var pairs = new (double lam, double mu)[] { (1.45, 9.87), (0.40404, 0.50955), (0.5, 0.5), (0.2, 1), (1.45, 0.5), (50, 100), (0.01, 0.2), (0.1, 2), (0.33, 0.033), (1, 1) };
+            int total = 0, bad = 0;
+            foreach (var m in Enum.GetValues<ArrivalServiceModel>())
+            foreach (var c in new[] { 1, 2, 3 })
+            foreach (var pre in new[] { false, true })
+            foreach (var (lam, mu) in pairs)
+            {
+                total++;
+                try
+                {
+                    var o = s5.Run(CounterType.FemaleCounter, m, c, pre, lam, mu, 5000 + total);
+                    var r = o.Result;
+                    bool ok = r.Customers.Count >= 1 && r.Customers.All(x => x.IsCompleted)
+                        && Math.Abs(r.PoissonMean - 1.0 / lam) < 1e-9
+                        && Math.Abs(o.Theory.Rho - lam / (c * mu)) < 1e-9
+                        && o.Theory.IsStable == (lam / (c * mu) < 1)
+                        && double.IsFinite(r.AverageWaitingTime) && r.AverageWaitingTime >= -1e-9
+                        && double.IsFinite(r.AverageTimeInSystem) && r.AverageTimeInSystem >= r.AverageWaitingTime - 1e-9
+                        && r.ServerUtilization >= -1e-9 && r.ServerUtilization <= 1 + 1e-9
+                        && r.Customers.All(x => x.ServiceTime >= 0 && double.IsFinite(x.ArrivalTime) && double.IsFinite(x.ServiceTime));
+                    if (!ok) { bad++; Console.WriteLine($"FAIL  lambda {lam}, mu {mu}, {o.ModelName}, c={c}, preemptive={pre}"); }
+                }
+                catch (Exception ex) { bad++; Console.WriteLine($"FAIL  lambda {lam}, mu {mu}, {m}, c={c}, preemptive={pre}: {ex.Message}"); }
+            }
+            Check($"{total} model/server/discipline/value combinations: no errors, NaN or negative times, rho = lambda/(c*mu)", bad, 0, 0);
+
+            // the teacher's test: lambda = 1.45, mu = 9.87 -> rho = 1.45 / 9.87 = 0.147 (stable); results must NOT be all zero
+            var t0 = s5.Run(CounterType.FemaleCounter, ArrivalServiceModel.MM, 1, false, 1.45, 9.87, 1);
+            Check("Teacher's inputs 1.45 / 9.87: rho = 1.45/9.87 = 0.1469", t0.Theory.Rho, 1.45 / 9.87, 1e-9);
+            Check("Teacher's inputs 1.45 / 9.87: theory is stable", t0.Theory.IsStable ? 1 : 0, 1, 0);
+            double wSum = 0, uSum = 0, zeroSvc = 0, nSvc = 0;
+            for (int i = 0; i < 100; i++)
+            {
+                var o = s5.Run(CounterType.FemaleCounter, ArrivalServiceModel.MM, 1, false, 1.45, 9.87, 8000 + i);
+                wSum += o.Result.AverageWaitingTime; uSum += o.Result.ServerUtilization;
+                foreach (var cu in o.Result.Customers) { nSvc++; if (cu.ServiceTime == 0) zeroSvc++; }
+            }
+            Check("Teacher's inputs 1.45 / 9.87: average wait over 100 runs is not zero", wSum / 100 > 0.01 ? 1 : 0, 1, 0);
+            Check("Teacher's inputs 1.45 / 9.87: server utilization is not zero", uSum / 100 > 0.05 ? 1 : 0, 1, 0);
+            Check("Teacher's inputs 1.45 / 9.87: fewer than 20% of services are 0 (2-decimal rounding)", zeroSvc / nSvc < 0.2 ? 1 : 0, 1, 0);
+
+            // mu < lambda is an unstable queue: theory says so, the simulation still runs a finite number of customers
+            var un = s5.Run(CounterType.FemaleCounter, ArrivalServiceModel.MM, 1, false, 1.45, 0.5, 2);
+            Check("mu < lambda (1.45 / 0.5): theory reports an unstable queue", un.Theory.IsStable ? 0 : 1, 1, 0);
+            Check("mu < lambda (1.45 / 0.5): the simulation still serves every customer", un.Result.Customers.All(x => x.IsCompleted) ? 1 : 0, 1, 0);
         }
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
